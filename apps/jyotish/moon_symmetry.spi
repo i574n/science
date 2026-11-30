@@ -1,0 +1,59 @@
+///- --package .
+:# moon_symmetry static =
+    :< testing
+
+:< sm'_operators
+:< koota
+
+:| rotation_symmetry =
+    | FullyRelational
+    | InvariantEvery : i32
+    | Positional
+
+:= score_at (k : partners -> f64) (b : i32) (g : i32) : option f64 =
+    moon_place_of_pada b |> optionm::bind (\ bp => moon_place_of_pada g |> optionm::map (\ gp => k (partners_of bp gp)))
+
+:= shifted (n : i32) (s : i32) : i32 = (n + s) % 108i32
+
+:~ ^ grooms_agree (k : partners -> f64) (s : i32) (b : i32) (g : i32) (last : i32) : bool =
+    ? g > last ?> true |: (? score_at k b g = score_at k (shifted b s) (shifted g s) ?> grooms_agree k s b (g + 1i32) last |: false)
+
+:~ ^ brides_agree (k : partners -> f64) (s : i32) (b : i32) (last : i32) : bool =
+    ? b > last ?> true |: (? grooms_agree k s b 0i32 last ?> brides_agree k s (b + 1i32) last |: false)
+
+:= invariant_under (k : partners -> f64) (s : i32) (last : i32) : bool = brides_agree k s 0i32 last
+
+:= divisors_of_108 () : list i32 = [ 1i32; 2i32; 3i32; 4i32; 6i32; 9i32; 12i32; 18i32; 27i32; 36i32; 54i32 ]
+
+:= symmetry_of (k : partners -> f64) (last : i32) : rotation_symmetry =
+    divisors_of_108 ()
+    |> listm::fold (\ (acc : rotation_symmetry) (s : i32) =>
+        ?= acc ?|
+        | Positional => ? invariant_under k s last ?> (? s = 1i32 ?> FullyRelational |: InvariantEvery s) |: Positional
+        | found => found) Positional
+
+:= symmetry_text (r : rotation_symmetry) : string =
+    ?= r ?|
+    | FullyRelational => "fully relational"
+    | InvariantEvery s => "invariant every " ++# sm'::show s ++# " padas"
+    | Positional => "positional"
+
+:= is_relational (r : rotation_symmetry) : bool =
+    ?= r ?|
+    | Positional => false
+    | _ => true
+
+:= classical_symmetries (last : i32) : list string = classical_kootas () |> listm::map (\ (k : partners -> f64) => symmetry_text (symmetry_of k last))
+
+///> rust
+///> gleam
+:# controls_a_constant_is_fully_relational_a_difference_every_4_and_a_bride_position_is_positional =
+    := last = dyn 107i32
+    (symmetry_text (symmetry_of (\ (_ : partners) => 1.0) last), symmetry_text (symmetry_of (\ (p : partners) => conv ((nakshatra_in (groom_of p) - nakshatra_in (bride_of p) + 27i32) % 27i32)) last), symmetry_text (symmetry_of (\ (p : partners) => conv (nakshatra_in (bride_of p))) last))
+    |> _assert_eq ("fully relational", "invariant every 4 padas", "positional")
+
+///> rust
+///> gleam
+:# each_classical_koota_has_its_measured_rotation_symmetry =
+    classical_symmetries (dyn 107i32)
+    |> _assert_eq [ "invariant every 36 padas"; "positional"; "invariant every 4 padas"; "positional"; "positional"; "positional"; "positional"; "positional" ]

@@ -1,0 +1,155 @@
+///- --package .
+:# zeta_dirichlet static =
+    :< testing
+
+:< zeta
+
+:| primitive_character =
+    | ChiThree
+    | ChiFour
+    | ChiFiveQuartic
+
+:~ chi_three (a : i32) : f64 = ? a = 1i32 ?> 1.0 |: ? a = 2i32 ?> 0.0 - 1.0 |: 0.0
+
+:~ chi_five_quartic (a : i32) : complex =
+    ? a = 1i32
+    ?> { re = 1.0; im = 0.0 }
+    |? a = 2i32
+    ?> { re = 0.0; im = 1.0 }
+    |? a = 3i32
+    ?> { re = 0.0; im = 0.0 - 1.0 }
+    |? a = 4i32
+    ?> { re = 0.0 - 1.0; im = 0.0 }
+    |: { re = 0.0; im = 0.0 }
+
+:= modulus_of (chi : primitive_character) : i32 =
+    ?= chi ?|
+    | ChiThree => 3i32
+    | ChiFour => 4i32
+    | ChiFiveQuartic => 5i32
+
+:= character_label (chi : primitive_character) : string =
+    ?= chi ?|
+    | ChiThree => "the odd character mod 3"
+    | ChiFour => "the odd character mod 4"
+    | ChiFiveQuartic => "the quartic character mod 5"
+
+:= parity_of (chi : primitive_character) : f64 =
+    ?= chi ?|
+    | ChiThree => 1.0
+    | ChiFour => 1.0
+    | ChiFiveQuartic => 1.0
+
+:~ value_at (chi : primitive_character) (a : i32) : complex =
+    ?= chi ?|
+    | ChiThree => { re = chi_three a; im = 0.0 }
+    | ChiFour => { re = chi_four a; im = 0.0 }
+    | ChiFiveQuartic => chi_five_quartic a
+
+:~ ^ gauss_sum (chi : primitive_character) (n : i32) (acc : complex) : complex =
+    := q = modulus_of chi
+    ? n >= q
+    ?> acc
+    |:
+        := angle = 2.0 * pi * (conv n : f64) / (conv q : f64)
+        gauss_sum chi (n + 1i32) (c_add acc (c_mul (value_at chi n) { re = cos angle; im = sin angle }))
+
+:~ root_number (chi : primitive_character) : complex =
+    := tau = gauss_sum chi 1i32 { re = 0.0; im = 0.0 }
+    := root_q = sqrt (conv (modulus_of chi) : f64)
+    := i_power = ? parity_of chi = 1.0 ?> { re = 0.0; im = root_q } |: { re = root_q; im = 0.0 }
+    c_div tau i_power
+
+:~ half_turn (z : complex) : complex =
+    := angle = math::atan2 z::im z::re / 2.0
+    { re = cos angle; im = 0.0 - sin angle }
+
+:~ dirichlet_rotated (chi : primitive_character) (t : f64) : complex =
+    := q : f64 = conv (modulus_of chi)
+    := l = dirichlet_l_complex (modulus_of chi) (value_at chi) { re = 0.5; im = t }
+    := log_gamma = log_gamma_shifted { re = (0.5 + parity_of chi) / 2.0; im = t / 2.0 } { re = 0.0; im = 0.0 }
+    := phi = t / 2.0 * log (q / pi) + log_gamma::im
+    c_mul (c_mul { re = cos phi; im = sin phi } (half_turn (root_number chi))) l
+
+:~ dirichlet_z (chi : primitive_character) (t : f64) : f64 =
+    := rotated = dirichlet_rotated chi t
+    rotated::re
+
+:~ ^ l_scan (chi : primitive_character) (t : f64) (top : f64) (previous : f64) (count : i32) : i32 =
+    ? t + 0.05 > top + 0.000000000001
+    ?> count
+    |:
+        := next = t + 0.05
+        := current = dirichlet_z chi next
+        l_scan chi next top current (? (previous < 0.0) <> (current < 0.0) ?> count + 1i32 |: count)
+
+:= l_zeros_up_to (chi : primitive_character) (top : f64) : i32 = l_scan chi 0.25 top (dirichlet_z chi 0.25) 0i32
+
+:~ ^ l_bisect (chi : primitive_character) (lo : f64) (hi : f64) (z_lo : f64) (left : i32) : f64 =
+    := mid = (lo + hi) / 2.0
+    ? left <= 0i32
+    ?> mid
+    |:
+        := z_mid = dirichlet_z chi mid
+        ? (z_lo < 0.0) = (z_mid < 0.0)
+        ?> l_bisect chi mid hi z_mid (left - 1i32)
+        |: l_bisect chi lo mid z_lo (left - 1i32)
+
+:= l_zero_in (chi : primitive_character) (lo : f64) (hi : f64) : f64 = l_bisect chi lo hi (dirichlet_z chi lo) 60i32
+
+///> rust
+:# real_dirichlet_l_functions_have_their_published_zero_counts_on_the_line =
+    (l_zeros_up_to ChiThree 50.0, l_zeros_up_to ChiFour 50.0) |> _assert_eq (17i32, 20i32)
+
+///> rust
+:# the_first_dirichlet_zeros_match_mpmath =
+    l_zero_in ChiThree 8.0 8.1 |> _assert_approx_eq (Some 0.000000001) 8.0397371556814667
+    l_zero_in ChiFour 6.0 6.1 |> _assert_approx_eq (Some 0.000000001) 6.0209489046975967
+
+///> rust
+:# a_character_is_not_a_bare_modulus fails "(primitive_character : *)" =
+    dirichlet_z 4i32 7.5 |> ignore
+
+:= lmfdb_l_four_zeros () : list f64 =
+    [
+        6.02094890469759665490; 10.2437703041665545521; 12.9880980123124225075; 16.3426071045872221950
+        18.2919931961235348385
+    ]
+
+:~ worse_l_four (worst : f64) (z : f64) : f64 =
+    := miss = distance (l_zero_in ChiFour (z - 0.01) (z + 0.01)) z
+    ? miss > worst ?> miss |: worst
+
+:~ real_on_the_line (chi : primitive_character) (ok : bool) (t : f64) : bool =
+    := rotated = dirichlet_rotated chi t
+    ok && distance rotated::im 0.0 < 0.000000000001
+
+///> rust
+///> gleam
+:# the_first_five_zeros_of_l_chi_four_match_lmfdb_to_a_ten_billionth =
+    ((lmfdb_l_four_zeros () |> listm::fold worse_l_four 0.0) < 0.0000000001) |> _assert_eq !+
+
+///> rust
+///> gleam
+:# the_rotated_l_is_real_on_the_critical_line_for_real_and_complex_characters =
+    (
+        [ 3.0; 7.5; 14.0; 21.0 ] |> listm::fold (real_on_the_line ChiFour) !+,
+        [ 3.0; 7.5; 14.0; 21.0 ] |> listm::fold (real_on_the_line ChiFiveQuartic) !+
+    )
+    |> _assert_eq (!+, !+)
+
+///> rust
+:# the_quartic_character_mod_five_has_its_gauss_sum_root_number =
+    := eps = root_number ChiFiveQuartic
+    := four = root_number ChiFour
+    (
+        distance eps::re 0.8506508083520399 < 0.000000000001,
+        distance eps::im 0.5257311121191336 < 0.000000000001,
+        distance four::re 1.0 < 0.000000000001
+    )
+    |> _assert_eq (!+, !+, !+)
+
+///> rust
+:# the_quartic_character_mod_five_has_ten_zeros_on_the_line_below_thirty =
+    l_zeros_up_to ChiFiveQuartic 30.0 |> _assert_eq 10i32
+    l_zero_in ChiFiveQuartic 6.15 6.2 |> _assert_approx_eq (Some 0.00000001) 6.1835781955

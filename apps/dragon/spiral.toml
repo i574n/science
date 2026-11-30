@@ -1,0 +1,11 @@
+packageDir = '../../deps/spiral/lib'
+packages = ['|core-', 'spiral-', '../measure-', '../identity-']
+modules = '''
+dragon
+dragon_kml
+dragon_geodesic
+dragon_area
+dragon_gnomonic
+dragon_lines
+dragon_cli
+'''

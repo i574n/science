@@ -1,0 +1,73 @@
+///- --package .
+:# convergents static =
+    :< testing
+
+:< sm'_operators
+
+:! period = f64
+
+:! ratio = f64
+
+:== convergent = { numerator : i32; denominator : i32; next_quotient : i32 }
+
+:= days ((period p) : period) : f64 = p
+
+:= ratio_of (a : period) (b : period) : ratio = ratio (days a / days b)
+
+:~ ^ quotients (x : f64) (left : i32) (acc : list i32) : list i32 =
+    := q : i32 = conv (math::floor x)
+    := f = x - conv q
+    ? left <= 0i32 || f < 0.000000000001
+    ?> listm::rev (q :: acc)
+    |: quotients (1.0 / f) (left - 1i32) (q :: acc)
+
+:~ ^ fold_convergents
+    (qs : list i32) (h1 : i32) (h2 : i32) (k1 : i32) (k2 : i32) (acc : list convergent)
+    : list convergent
+    =
+    ?= qs ?|
+    | q :: rest =>
+        := h = q * h1 + h2
+        := k = q * k1 + k2
+        := nxt = ?= rest ?| | r :: _ => r | [] => 0i32
+        fold_convergents rest h h1 k k1 ({ numerator = h; denominator = k; next_quotient = nxt } :: acc)
+    | [] => listm::rev acc
+
+:= convergents_of ((ratio r) : ratio) : list convergent = fold_convergents (quotients r 9i32 []) 1i32 0i32 0i32 1i32 []
+
+:= pairs_of (r : ratio) : list (i32 * i32) =
+    convergents_of r |> listm::map \ (c : convergent) => c::numerator, c::denominator
+
+:= synodic () : period = period 29.530588853
+
+:= tropical () : period = period 365.24219
+
+:= tzolkin () : period = period 260.0
+
+:= week () : period = period 7.0
+
+:= venus () : period = period 583.92
+
+:= has (p : i32 * i32) (xs : list (i32 * i32)) : bool =
+    xs |> listm::fold (\ (found : bool) (x : i32 * i32) => found || x = p) !-
+
+///> rust
+:# the_metonic_and_octaeteris_cycles_are_convergents_of_year_over_month =
+    := cs = pairs_of (ratio_of (tropical ()) (synodic ()))
+    (has (99i32, 8i32) cs, has (235i32, 19i32) cs, has (236i32, 19i32) cs) |> _assert_eq (!+, !+, !-)
+
+///> rust
+:# the_dresden_405_months_are_a_convergent_of_tzolkin_over_month =
+    pairs_of (ratio_of (tzolkin ()) (synodic ())) |> has (405i32, 46i32) |> _assert_eq !+
+
+///> rust
+:# the_574_weeks_are_a_convergent_of_year_over_week =
+    pairs_of (ratio_of (tropical ()) (week ())) |> has (574i32, 11i32) |> _assert_eq !+
+
+///> rust
+:# five_venus_periods_make_eight_years =
+    pairs_of (ratio_of (venus ()) (tropical ())) |> has (8i32, 5i32) |> _assert_eq !+
+
+///> rust
+:# a_bare_number_is_not_a_period fails "(period : *)" =
+    ratio_of 29.5 (week ()) |> ignore

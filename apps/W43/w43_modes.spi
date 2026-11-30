@@ -1,0 +1,113 @@
+///- --package .
+:# w43_modes static =
+    :< testing
+
+:< sm'_operators
+:< w43
+:< w43_check
+
+:| mode =
+    | YearMode
+    | DayMode
+
+:! !! year_code = code * string
+
+:! !! day_code = code * string
+
+:= mode_tag (m : mode) : i32 =
+    ?= m ?|
+    | YearMode => 1i32
+    | DayMode => 2i32
+
+:= tagged_check (m : mode) (c : code) : string =
+    := t = code_text c
+    := n : i32 = sm'::length t
+    := w = (weighted_sum t 0i32 n 0i32 + (n + 2i32) * mode_tag m) % 43i32
+    digit_char ((43i32 - w) % 43i32)
+
+:= year_code_of (y : i32) : option year_code =
+    code_of_value (y + 57400i32) |> optionm::map (\ (c : code) => year_code (c, tagged_check YearMode c))
+
+:= day_code_of (y : i32) (m : i32) (d : i32) : option day_code =
+    ?= date_of y m d ?|
+    | Some dt => code_of_date dt |> optionm::map (\ (c : code) => day_code (c, tagged_check DayMode c))
+    | None => None
+
+:= year_text ((year_code (c, s)) : year_code) : string = code_text c ++# s
+
+:= day_text ((day_code (c, s)) : day_code) : string = code_text c ++# s
+
+:= verifies (m : mode) (text : string) : bool =
+    := n : i32 = sm'::length text
+    ? n < 2i32
+    ?> !-
+    |:
+        ?= code_of (sm'::substring 0i32 (n - 1i32) text) ?|
+        | Some c => tagged_check m c = sm'::substring (n - 1i32) 1i32 text
+        | None => !-
+
+:~ ^ cross_mode_collisions (v : i32) (last : i32) (acc : i32) : i32 =
+    ? v > last
+    ?> acc
+    |:
+        ?= code_of_value v ?|
+        | Some c =>
+            cross_mode_collisions
+                (v + 1i32)
+                last
+                (? tagged_check YearMode c = tagged_check DayMode c ?> acc + 1i32 |: acc)
+        | None => cross_mode_collisions (v + 1i32) last acc
+
+:= replaced (t : string) (at : i32) (s : string) : string =
+    sm'::substring 0i32 at t ++# s ++# sm'::substring (at + 1i32) ((sm'::length t : i32) - at - 1i32) t
+
+:~ ^ substitution_escapes (m : mode) (t : string) (at : i32) (k : i32) (acc : i32) : i32 =
+    ? at >= (sm'::length t : i32)
+    ?> acc
+    |? k >= 43i32
+    ?> substitution_escapes m t (at + 1i32) 0i32 acc
+    |:
+        := s = digit_char k
+        := hit = ? s = sm'::substring at 1i32 t ?> 0i32 |: ? verifies m (replaced t at s) ?> 1i32 |: 0i32
+        substitution_escapes m t at (k + 1i32) (acc + hit)
+
+:~ ^ block_escapes (m : mode) (v : i32) (last : i32) (acc : i32) : i32 =
+    ? v > last
+    ?> acc
+    |:
+        ?= code_of_value v ?|
+        | Some c =>
+            := t = code_text c ++# tagged_check m c
+            block_escapes m (v + 1i32) last (acc + substitution_escapes m t 0i32 0i32 0i32)
+        | None => block_escapes m (v + 1i32) last acc
+
+:= three_symbol_span () : i32 * i32 = 43i32 * 43i32, 43i32 * 43i32 * 43i32 - 1i32
+
+///> rust
+:# three_symbols_cover_1864_to_2076_as_days_and_minus_55551_to_22106_as_years =
+    := low, high = three_symbol_span ()
+    (date_parts (date_of_mjd (mjd low)), date_parts (date_of_mjd (mjd high)), low - 57400i32, high - 57400i32)
+    |> _assert_eq ((1863i32, 12i32, 10i32), (2076i32, 7i32, 22i32), 0i32 - 55551i32, 22106i32)
+
+///> rust
+:# the_same_three_symbols_get_different_checks_in_year_and_day_mode =
+    cross_mode_collisions 1849i32 79506i32 0i32 |> _assert_eq 0i32
+
+///> rust
+:# a_year_code_never_verifies_as_a_day_code =
+    ?= year_code_of 1943i32 ?|
+    | Some y =>
+        (year_text y, verifies YearMode (year_text y), verifies DayMode (year_text y))
+        |> _assert_eq ("W43" ++# sm'::substring 3i32 1i32 (year_text y), !+, !-)
+    | None => failwith "1943 has a year code"
+
+///> rust
+:# every_single_substitution_is_caught_in_both_modes_over_the_w_block =
+    (block_escapes YearMode 59168i32 61016i32 0i32, block_escapes DayMode 59168i32 61016i32 0i32)
+    |> _assert_eq (0i32, 0i32)
+
+///> rust
+:# a_day_code_is_not_a_year_code fails "(year_code : *)" =
+    ?= day_code_of 2021i32 5i32 9i32 ?|
+    | Some d => year_text d |> ignore
+    | None => ()

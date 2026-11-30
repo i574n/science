@@ -1,0 +1,600 @@
+///- --package .
+:# vault_check static =
+    :< testing
+
+:< sm'_operators
+:< astro
+:< jyotish
+:< spk_daf
+:< spk_file
+:< chart
+:< global_school
+:< nodes
+:< panchang
+:< sunrise
+:< yogini
+:< ashtottari
+
+:! !! claimed_longitude = { body : string; degrees : f64 }
+
+:! !! birth_record = { ut : universal_time; latitude : f64; longitude : f64 }
+
+:= sign_index (abbreviation : string) : i32 =
+    [ "Ar"; "Ta"; "Ge"; "Cn"; "Le"; "Vi"; "Li"; "Sc"; "Sg"; "Cp"; "Aq"; "Pi" ]
+    |> listm::fold (\ (acc : i32 * i32) (s : string) => := found, k = acc in (? s = abbreviation ?> k |: found), k + 1i32) (-1i32, 0i32)
+    |> fst
+
+:= float_of (text : string) : option f64 = sm'::trim text |> convert::try_convert
+
+:= int_of (text : string) : option i32 = sm'::trim text |> convert::try_convert
+
+:= cell (f : array string) (i : i32) : string = ? i >= 0i32 && i < (am'::length f : i32) ?> sm'::trim (am'::index i f) |: ""
+
+:= longitude_text_of (text : string) : option f64 =
+    := parts : array string = sm'::split " " (sm'::trim text) |> array |> am'::choose (\ (p : string) => ? sm'::trim p = "" ?> None |: Some (sm'::trim p))
+    ? (am'::length parts : i32) <> 4i32
+    ?> None
+    |:
+        := s = sign_index (am'::index 1i32 parts)
+        := m = am'::index 2i32 parts |> sm'::replace "'" ""
+        := c = am'::index 3i32 parts |> sm'::replace "\"" ""
+        ?= float_of (am'::index 0i32 parts) ?|
+        | Some d =>
+            ?= float_of m ?|
+            | Some mm =>
+                float_of c
+                |> optionm::bind (\ (ss : f64) => ? s < 0i32 ?> None |: Some ((conv s : f64) * 30.0 + d + mm / 60.0 + ss / 3600.0))
+            | None => None
+        | None => None
+
+:= body_name_of (text : string) : string =
+    := t = sm'::trim text
+    := dash : i32 = sm'::index_of " -" t
+    := cut = ? dash >= 0i32 ?> sm'::substring 0i32 dash t |: t
+    sm'::trim (sm'::replace "(R)" "" cut)
+
+:= claim_of (line : string) : option claimed_longitude =
+    := f : array string = sm'::split "|" line |> array
+    ? (am'::length f : i32) >= 6i32
+    ?> longitude_text_of (cell f 1i32) |> optionm::map (\ (deg : f64) => claimed_longitude { body = body_name_of (cell f 0i32); degrees = deg })
+    |: None
+
+:= claim_body ((claimed_longitude c) : claimed_longitude) : string = c::body
+
+:= claim_degrees ((claimed_longitude c) : claimed_longitude) : f64 = c::degrees
+
+:= ut_of (text : string) : option f64 =
+    := t = sm'::trim text
+    ? (sm'::length t : i32) < 16i32
+    ?> None
+    |:
+        ?= int_of (sm'::substring 0i32 4i32 t) ?|
+        | Some y =>
+            ?= int_of (sm'::substring 5i32 2i32 t) ?|
+            | Some m =>
+                ?= int_of (sm'::substring 8i32 2i32 t) ?|
+                | Some d =>
+                    ?= int_of (sm'::substring 11i32 2i32 t) ?|
+                    | Some h =>
+                        int_of (sm'::substring 14i32 2i32 t)
+                        |> optionm::map (\ (mi : i32) => julian_midnight y m d + ((conv h : f64) + (conv mi : f64) / 60.0) / 24.0)
+                    | None => None
+                | None => None
+            | None => None
+        | None => None
+
+:= pair_of (text : string) : option (f64 * f64) =
+    := left : i32 = sm'::index_of "(" text
+    := right : i32 = sm'::index_of ")" text
+    ? left < 0i32 || right <= left
+    ?> None
+    |:
+        := inside : array string = sm'::split "," (sm'::substring (left + 1i32) (right - left - 1i32) text) |> array
+        ?= float_of (cell inside 0i32) ?|
+        | Some lat => float_of (cell inside 1i32) |> optionm::map (\ (lon : f64) => lat, lon)
+        | None => None
+
+:= value_after (key : string) (lines : list string) : string =
+    lines |> listm::fold (\ (acc : string) (l : string) => ? acc = "" && sm'::starts_with key (sm'::trim l) ?> l |: acc) ""
+
+:= birth_of (lines : list string) : option birth_record =
+    := ut_line : array string = sm'::split "|" (value_after "Universal Time" lines) |> array
+    := place_line : array string = sm'::split "|" (value_after "Latitude, Longitude" lines) |> array
+    ?= ut_of (cell ut_line 1i32) ?|
+    | Some ut => pair_of (cell place_line 1i32) |> optionm::map (\ (pair : f64 * f64) => := lat, lon = pair in birth_record { ut = universal_time_of ut; latitude = lat; longitude = lon })
+    | None => None
+
+:= delta_t_seconds (year : f64) : f64 =
+    ? year < 1986.0
+    ?>
+        := t = year - 1975.0
+        45.45 + 1.067 * t - t * t / 260.0 - t * t * t / 718.0
+    |:
+        := t = year - 2000.0
+        63.86 + 0.3345 * t - 0.060374 * t * t + 0.0017275 * t * t * t + 0.000651814 * t * t * t * t + 0.00002373599 * t * t * t * t * t
+
+:= year_of_jd (jd : f64) : f64 = 2000.0 + (jd - 2451545.0) / 365.25
+
+:= body_named (name : string) : option body =
+    ?= name ?|
+    | "Sun" => Some BodySun
+    | "Moon" => Some BodyMoon
+    | "Mars" => Some BodyMars
+    | "Mercury" => Some BodyMercury
+    | "Jupiter" => Some BodyJupiter
+    | "Venus" => Some BodyVenus
+    | "Saturn" => Some BodySaturn
+    | "Rahu" => Some BodyRahu
+    | "Ketu" => Some BodyKetu
+    | _ => None
+
+:= signed_arcsec (ours : f64) (theirs : f64) : f64 =
+    := d = wrap (ours - theirs + 180.0) 360.0 - 180.0
+    d * 3600.0
+
+:= our_degrees (d : daf_bytes) ((birth_record r) : birth_record) (name : string) : option f64 =
+    := dt = delta_t_seconds (year_of_jd (universal_value r::ut))
+    ? name = "Lagna"
+    ?>
+        delta_t_of dt
+        |> optionm::bind (\ (gap : delta_t) =>
+            place_of r::latitude r::longitude |> optionm::map (\ (p : place) => sidereal_value (sidereal_lagna r::ut gap p)))
+    |:
+        delta_t_of dt
+        |> optionm::bind (\ (gap : delta_t) =>
+            body_named name |> optionm::bind (\ (b : body) => position_at d (terrestrial_value (terrestrial_of r::ut gap)) b |> optionm::map snd))
+
+:= keep_claim (acc : list claimed_longitude) (line : string) : list claimed_longitude =
+    ?= claim_of line ?|
+    | Some c => c :: acc
+    | None => acc
+
+:= first_table_step (acc : i32 * list string) (line : string) : i32 * list string =
+    := headers, kept = acc
+    := seen = ? sm'::starts_with "Body |" (sm'::trim line) ?> headers + 1i32 |: headers
+    seen, (? seen = 1i32 ?> line :: kept |: kept)
+
+:= first_table (lines : list string) : list string =
+    := _, kept = lines |> listm::fold first_table_step (0i32, [])
+    listm::rev kept
+
+:= dms_of (text : string) : option f64 =
+    := parts : array string = sm'::split "-" (sm'::trim text) |> array
+    ?= float_of (cell parts 0i32) ?|
+    | Some d =>
+        ?= float_of (cell parts 1i32) ?|
+        | Some m => float_of (cell parts 2i32) |> optionm::map (\ (s : f64) => d + m / 60.0 + s / 3600.0)
+        | None => None
+    | None => None
+
+:= tt_of ((birth_record r) : birth_record) : f64 =
+    delta_t_of (delta_t_seconds (year_of_jd (universal_value r::ut)))
+    |> optionm::map (\ (gap : delta_t) => terrestrial_value (terrestrial_of r::ut gap))
+    |> optionm'::default_value (universal_value r::ut)
+
+:= ayanamsa_line (b : birth_record) (lines : list string) : string =
+    := row : array string = sm'::split "|" (value_after "Ayanamsa" lines) |> array
+    ?= dms_of (cell row 1i32) ?|
+    | Some theirs => "VAULT-CHECK ayanamsa gap_arcsec=" ++#? signed_arcsec (true_ayanamsa_degrees (true_ayanamsa_at (tt_of b))) theirs
+    | None => "VAULT-CHECK ayanamsa no-claim"
+
+:= mean_rahu (b : birth_record) : f64 =
+    := tt = tt_of b
+    wrap (mean_value (swiss_mean_node_at tt) - true_ayanamsa_degrees (true_ayanamsa_at tt)) 360.0
+
+:= mean_node_line (b : birth_record) (c : claimed_longitude) : option string =
+    := name = claim_body c
+    := shift = ? name = "Rahu" ?> Some 0.0 |: (? name = "Ketu" ?> Some 180.0 |: None)
+    shift |> optionm::map (\ (s : f64) => "VAULT-CHECK body=" ++# name ++# "(mean) gap_arcsec=" ++#? signed_arcsec (wrap (mean_rahu b + s) 360.0) (claim_degrees c))
+
+:= gap_line (d : daf_bytes) (b : birth_record) (c : claimed_longitude) : string =
+    ?= our_degrees d b (claim_body c) ?|
+    | Some ours => "VAULT-CHECK body=" ++# claim_body c ++# " gap_arcsec=" ++#? signed_arcsec ours (claim_degrees c)
+    | None => "VAULT-CHECK body=" ++# claim_body c ++# " no-model"
+
+:= lord_abbreviation (l : dasha_lord) : string =
+    ?= l ?|
+    | KetuLord => "Ket"
+    | VenusLord => "Ven"
+    | SunLord => "Sun"
+    | MoonLord => "Moon"
+    | MarsLord => "Mars"
+    | RahuLord => "Rah"
+    | JupiterLord => "Jup"
+    | SaturnLord => "Sat"
+    | MercuryLord => "Merc"
+
+:= date_jd (text : string) : option f64 =
+    := t = sm'::trim text
+    ? (sm'::length t : i32) < 10i32
+    ?> None
+    |:
+        ?= int_of (sm'::substring 0i32 4i32 t) ?|
+        | Some y =>
+            ?= int_of (sm'::substring 5i32 2i32 t) ?|
+            | Some m => int_of (sm'::substring 8i32 2i32 t) |> optionm::map (\ (dd : i32) => julian_midnight y m dd)
+            | None => None
+        | None => None
+
+:= mahadasha_claim (line : string) : option (string * f64) =
+    := f : array string = sm'::split "|" line |> array
+    := lord = cell f 0i32
+    ? lord <> "" && lord = cell f 1i32 ?> date_jd (cell f 2i32) |> optionm::map (\ (jd : f64) => lord, jd) |: None
+
+:= keep_mahadasha (acc : list (string * f64)) (line : string) : list (string * f64) =
+    ?= mahadasha_claim line ?|
+    | Some c => c :: acc
+    | None => acc
+
+:= rotate_from (start : dasha_lord) : list dasha_lord =
+    := twice = lord_order () ++ lord_order ()
+    := _, at = lord_order () |> listm::fold (\ (acc : i32 * i32) (l : dasha_lord) => := k, found = acc in k + 1i32, (? found < 0i32 && lord_abbreviation l = lord_abbreviation start ?> k |: found)) (0i32, -1i32)
+    := _, kept = twice |> listm::fold (\ (acc : i32 * list dasha_lord) (l : dasha_lord) => := k, ls = acc in k + 1i32, (? k >= at && k < at + 9i32 ?> l :: ls |: ls)) (0i32, [])
+    listm::rev kept
+
+:= mahadasha_starts (moon : f64) (birth_ut : f64) (year : f64) : list (string * f64) =
+    := lord, balance = birth_dasha (sidereal_longitude moon)
+    := first = birth_ut - (lord_years lord - balance) * year
+    := _, starts = rotate_from lord |> listm::fold (\ (acc : f64 * list (string * f64)) (l : dasha_lord) => := t, xs = acc in t + lord_years l * year, (lord_abbreviation l, t) :: xs) (first, [])
+    listm::rev starts
+
+:~ ^ compare_starts (ours : list (string * f64)) (theirs : list (string * f64)) (acc : i32 * f64) : i32 * f64 =
+    ?= ours ?|
+    | o :: os =>
+        ?= theirs ?|
+        | t :: ts =>
+            := ol, oj = o
+            := tl, tj = t
+            := misses, worst = acc
+            := gap = abs (oj - tj)
+            compare_starts os ts ((? ol = tl ?> misses |: misses + 1i32), (? gap > worst ?> gap |: worst))
+        | [] => acc
+    | [] => acc
+
+:= section_lines (title : string) (lines : list string) : list string =
+    := _, kept =
+        lines
+        |> listm::fold (\ (acc : bool * list string) (l : string) =>
+            := inside, out = acc
+            ? sm'::starts_with "## " l ?> (sm'::starts_with title l, out) |: (inside, ? inside ?> l :: out |: out)) (!-, [])
+    listm::rev kept
+
+:~ ^ repeat_yoginis (first : yogini) (cycles : i32) (acc : list yogini) : list yogini =
+    ? cycles <= 0i32 ?> acc |: repeat_yoginis first (cycles - 1i32) (acc ++ yogini_sequence first)
+
+:= yogini_starts (moon : f64) (birth_ut : f64) (year : f64) : list (string * f64) =
+    := first, balance = birth_yogini (sidereal_longitude moon)
+    := start = birth_ut - (yogini_years_value (period_of first) - yogini_years_value balance) * year
+    := _, starts =
+        repeat_yoginis first 3i32 []
+        |> listm::fold (\ (acc : f64 * list (string * f64)) (y : yogini) => := t, xs = acc in t + yogini_years_value (period_of y) * year, (lord_abbreviation (yogini_lord y), t) :: xs) (start, [])
+    listm::rev starts
+
+:= yogini_line (moon : f64) (birth_ut : f64) (theirs : list (string * f64)) (year : f64) : string =
+    := ours = yogini_starts moon birth_ut year
+    := misses, worst = compare_starts ours theirs (0i32, 0.0)
+    := gaps = ours |> listm::fold (\ (acc : list f64 * list (string * f64)) (o : string * f64) => := out, ts = acc in ?= ts ?| | t :: rest => (snd o - snd t) :: out, rest | [] => out, []) ([], theirs) |> fst
+    := last = ?= gaps ?| | g :: _ => g | [] => 0.0
+    := first = ?= listm::rev gaps ?| | g :: _ => g | [] => 0.0
+    := elapsed = ?= ours ?| | o :: _ => (birth_ut - snd o) / year | [] => 0.0
+    := ratio = ? elapsed > 0.0 ?> (0.0 - first) / elapsed |: 0.0
+    := ends = " first_gap_days=" ++#? first ++# " last_gap_days=" ++#? last ++# " elapsed_years=" ++#? elapsed ++# " offset_per_elapsed_year=" ++#? ratio
+    "VAULT-CHECK yogini year_days=" ++#? year ++# " periods=" ++#? (listm::length theirs : i32) ++# " lord_mismatches=" ++#? misses ++# " worst_gap_days=" ++#? worst ++# ends
+
+:= ashtottari_rotation (start : dasha_lord) : list dasha_lord =
+    := order = ashtottari_order ()
+    := twice = order ++ order
+    := _, at = order |> listm::fold (\ (acc : i32 * i32) (l : dasha_lord) => := k, found = acc in k + 1i32, (? found < 0i32 && lord_abbreviation l = lord_abbreviation start ?> k |: found)) (0i32, 0i32 - 1i32)
+    := _, kept = twice |> listm::fold (\ (acc : i32 * list dasha_lord) (l : dasha_lord) => := k, ls = acc in k + 1i32, (? k >= at && k < at + 8i32 ?> l :: ls |: ls)) (0i32, [])
+    listm::rev kept
+
+:= ashtottari_starts (moon : f64) (birth_ut : f64) (year : f64) : list (string * f64) =
+    := lord, balance = birth_ashtottari (sidereal_longitude moon)
+    := start = birth_ut - (ashtottari_years_value (ashtottari_period lord) - ashtottari_years_value balance) * year
+    := _, starts =
+        ashtottari_rotation lord
+        |> listm::fold (\ (acc : f64 * list (string * f64)) (l : dasha_lord) => := t, xs = acc in t + ashtottari_years_value (ashtottari_period l) * year, (lord_abbreviation l, t) :: xs) (start, [])
+    listm::rev starts
+
+:= ends_text (ours : list (string * f64)) (theirs : list (string * f64)) : string =
+    := gaps = ours |> listm::fold (\ (acc : list f64 * list (string * f64)) (o : string * f64) => := out, ts = acc in ?= ts ?| | t :: rest => (snd o - snd t) :: out, rest | [] => out, []) ([], theirs) |> fst
+    := last = ?= gaps ?| | g :: _ => g | [] => 0.0
+    := first = ?= listm::rev gaps ?| | g :: _ => g | [] => 0.0
+    " first_gap_days=" ++#? first ++# " last_gap_days=" ++#? last
+
+:= ashtottari_line (moon : f64) (birth_ut : f64) (theirs : list (string * f64)) (year : f64) : string =
+    := ours = ashtottari_starts moon birth_ut year
+    := misses, worst = compare_starts ours theirs (0i32, 0.0)
+    := elapsed = ?= ours ?| | o :: _ => (birth_ut - snd o) / year | [] => 0.0
+    := first = ?= ours ?| | o :: _ => (?= theirs ?| | t :: _ => snd o - snd t | [] => 0.0) | [] => 0.0
+    := ratio = ? elapsed > 0.0 ?> (0.0 - first) / elapsed |: 0.0
+    := tail_text = " elapsed_years=" ++#? elapsed ++# " offset_per_elapsed_year=" ++#? ratio
+    "VAULT-CHECK ashtottari year_days=" ++#? year ++# " periods=" ++#? (listm::length theirs : i32) ++# " lord_mismatches=" ++#? misses ++# " worst_gap_days=" ++#? worst ++# ends_text ours theirs ++# tail_text
+
+:= dasha_line (moon : f64) (birth_ut : f64) (theirs : list (string * f64)) (year : f64) : string =
+    := misses, worst = compare_starts (mahadasha_starts moon birth_ut year) theirs (0i32, 0.0)
+    "VAULT-CHECK dasha year_days=" ++#? year ++# " mahadashas=" ++#? (listm::length theirs : i32) ++# " lord_mismatches=" ++#? misses ++# " worst_gap_days=" ++#? worst
+
+:= claimed_moon (claims : list claimed_longitude) : option f64 =
+    claims |> listm::fold (\ (acc : option f64) (c : claimed_longitude) => ? claim_body c = "Moon" ?> Some (claim_degrees c) |: acc) None
+
+:= claimed_sun (claims : list claimed_longitude) : option f64 =
+    claims |> listm::fold (\ (acc : option f64) (c : claimed_longitude) => ? claim_body c = "Sun" ?> Some (claim_degrees c) |: acc) None
+
+:| panchang_kind =
+    | TithiKind
+    | NakshatraKind
+    | YogaKind
+    | KaranaKind
+
+:! !! panchang_claim = { kind : panchang_kind; left : f64 }
+
+:= kind_named (name : string) : option panchang_kind =
+    ? name = "Tithi" ?> Some TithiKind |? name = "Nakshatra" ?> Some NakshatraKind |? name = "Yoga" ?> Some YogaKind |? name = "Karana" ?> Some KaranaKind |: None
+
+:= kind_text (k : panchang_kind) : string =
+    ?= k ?|
+    | TithiKind => "tithi"
+    | NakshatraKind => "nakshatra"
+    | YogaKind => "yoga"
+    | KaranaKind => "karana"
+
+:= panchang_claim_of (line : string) : option panchang_claim =
+    := bar = sm'::index_of "|" line
+    := tail = sm'::index_of "% left)" line
+    ? bar < 1i32 || tail < 0i32
+    ?> None
+    |:
+        := head = sm'::substring 0i32 tail line
+        := open_at = sm'::last_index_of "(" head
+        ? open_at < 0i32
+        ?> None
+        |:
+            := number = sm'::substring (open_at + 1i32) (tail - open_at - 1i32) line
+            kind_named (sm'::trim (sm'::substring 0i32 bar line))
+            |> optionm::bind (\ (k : panchang_kind) => float_of number |> optionm::map (\ (p : f64) => panchang_claim { kind = k; left = p }))
+
+:= claim_kind ((panchang_claim p) : panchang_claim) : panchang_kind = p::kind
+
+:= claim_left ((panchang_claim p) : panchang_claim) : f64 = p::left
+
+:= span_of (k : panchang_kind) : f64 =
+    ?= k ?|
+    | TithiKind => 12.0
+    | KaranaKind => 6.0
+    | NakshatraKind => 360.0 / 27.0
+    | YogaKind => 360.0 / 27.0
+
+:= angle_of (k : panchang_kind) (sun : f64) (moon : f64) : f64 =
+    ?= k ?|
+    | TithiKind => wrap (moon - sun) 360.0
+    | KaranaKind => wrap (moon - sun) 360.0
+    | NakshatraKind => wrap moon 360.0
+    | YogaKind => wrap (sun + moon) 360.0
+
+:= left_percent (k : panchang_kind) (sun : f64) (moon : f64) : f64 =
+    := span = span_of k
+    := a = angle_of k sun moon
+    := inside = a - math::floor (a / span) * span
+    (span - inside) / span * 100.0
+
+:! !! clock_claim = { rising : bool; seconds : f64; day : i32 }
+
+:= clock_seconds_of (text : string) : option f64 =
+    := parts : array string = sm'::split ":" (sm'::trim text) |> array
+    ?= float_of (cell parts 0i32) ?|
+    | Some h =>
+        ?= float_of (cell parts 1i32) ?|
+        | Some m => float_of (cell parts 2i32) |> optionm::map (\ (s : f64) => h * 3600.0 + m * 60.0 + s)
+        | None => None
+    | None => None
+
+:= clock_claim_of (line : string) : option clock_claim =
+    := f : array string = sm'::split "|" line |> array
+    := kind = cell f 0i32
+    := rest = cell f 1i32
+    := left = sm'::index_of "(" rest
+    := right = sm'::index_of ")" rest
+    ? (kind <> "Sunrise" && kind <> "Sunset") || left < 1i32 || right <= left
+    ?> None
+    |:
+        := inside = sm'::substring (left + 1i32) (right - left - 1i32) rest
+        := words : array string = sm'::split " " (sm'::trim inside) |> array
+        := day_text = cell words ((am'::length words : i32) - 1i32)
+        ?= clock_seconds_of (sm'::substring 0i32 left rest) ?|
+        | Some s => int_of day_text |> optionm::map (\ (dd : i32) => clock_claim { rising = kind = "Sunrise"; seconds = s; day = dd })
+        | None => None
+
+:= claim_rising ((clock_claim c) : clock_claim) : bool = c::rising
+
+:= claim_seconds ((clock_claim c) : clock_claim) : f64 = c::seconds
+
+:= claim_day ((clock_claim c) : clock_claim) : i32 = c::day
+
+:= keep_clock (acc : list clock_claim) (line : string) : list clock_claim =
+    ?= clock_claim_of line ?|
+    | Some c => c :: acc
+    | None => acc
+
+:= local_text (lines : list string) : string = cell (sm'::split "|" (value_after "Birth Time (local time)" lines) |> array) 1i32
+
+:= utc_text (lines : list string) : string = cell (sm'::split "|" (value_after "Universal Time" lines) |> array) 1i32
+
+:= zone_days (lines : list string) : option f64 =
+    ut_of (local_text lines) |> optionm::bind (\ (l : f64) => ut_of (utc_text lines) |> optionm::map (\ (u : f64) => l - u))
+
+:= local_day (lines : list string) : option i32 = int_of (sm'::substring 8i32 2i32 (sm'::trim (local_text lines)))
+
+:= our_clock (d : daf_bytes) ((birth_record r) : birth_record) (zone : f64) (birth_day : i32) (disc : rise_disc) (c : clock_claim) : option f64 =
+    := local_jd = universal_value r::ut + zone
+    := midnight = math::floor (local_jd - 0.5) + 0.5 + (conv (claim_day c - birth_day) : f64)
+    := start = midnight - zone
+    ?= delta_t_of (delta_t_seconds (year_of_jd start)) ?|
+    | Some gap =>
+        observer_of r::latitude r::longitude
+        |> optionm::bind (\ (o : observer) =>
+            := event = ? claim_rising c ?> sunrise_after d gap o disc (universal_time_of start) |: sunset_after d gap o disc (universal_time_of start)
+            event |> optionm::map (\ (u : universal_time) => (universal_value u - start) * 86400.0))
+    | None => None
+
+:= disc_text (disc : rise_disc) : string =
+    ?= disc ?|
+    | CentreGeometric => "centre_geometric"
+    | CentreRefracted => "centre_refracted"
+    | UpperLimbRefracted => "upper_limb_refracted"
+
+:= clock_line (d : daf_bytes) (b : birth_record) (zone : f64) (birth_day : i32) (c : clock_claim) (disc : rise_disc) : string =
+    := kind = ? claim_rising c ?> "sunrise" |: "sunset"
+    := head = "VAULT-CHECK clock kind=" ++# kind ++# " disc=" ++# disc_text disc
+    ?= our_clock d b zone birth_day disc c ?|
+    | Some ours =>
+        := gap = ours - claim_seconds c
+        head ++# " gap_seconds=" ++#? gap
+    | None => head ++# " none"
+
+:= first_record_step (acc : i32 * list string) (line : string) : i32 * list string =
+    := seen, kept = acc
+    := now = ? sm'::starts_with "Universal Time (UT/GMT) |" line ?> seen + 1i32 |: seen
+    ? now <= 1i32 ?> (now, line :: kept) |: (now, kept)
+
+:= first_record (lines : list string) : list string =
+    := _, kept = lines |> listm::fold first_record_step (0i32, [])
+    listm::rev kept
+
+:= keep_panchang (acc : list panchang_claim) (line : string) : list panchang_claim =
+    ?= panchang_claim_of line ?|
+    | Some p => p :: acc
+    | None => acc
+
+:= panchang_line (theirs : f64 * f64) (ours : option (f64 * f64)) (p : panchang_claim) : string =
+    := sun, moon = theirs
+    := own = left_percent (claim_kind p) sun moon - claim_left p
+    := ours_text =
+        ?= ours ?|
+        | Some (os, om) =>
+            := gap = left_percent (claim_kind p) os om - claim_left p
+            " gap_points_our_frame=" ++#? gap
+        | None => " our_frame=none"
+    "VAULT-CHECK panchang kind=" ++# kind_text (claim_kind p) ++# " gap_points_their_longitudes=" ++#? own ++# ours_text
+
+:= main () : i32 =
+    := rows : array string = sm'::split "\n" (file_system::read_all_text (env::get_environment_variable "VAULT_CHART")) |> array
+    := lines : list string = rows |> arraym::fold (\ (acc : list string) (l : string) => l :: acc) [] |> listm::rev
+    := claims = dyn (first_table lines) |> listm::fold keep_claim [] |> listm::rev
+    ?= env::try_get_environment_variable "SPIRAL_DE440S" |> optionm::bind ephemeris_at ?|
+    | Some d =>
+        ?= birth_of lines ?|
+        | Some b =>
+            claims |> listm::iter (\ (c : claimed_longitude) => console::write_line (gap_line d b c))
+            claims |> listm::iter (\ (c : claimed_longitude) => mean_node_line b c |> optionm::iter console::write_line)
+            console::write_line (ayanamsa_line b lines)
+            := theirs = dyn lines |> listm::fold keep_mahadasha [] |> listm::rev
+            ?= claimed_moon claims ?|
+            | Some moon =>
+                := (birth_record r) = b
+                [ 365.25; 365.2425; 365.256363 ] |> listm::iter (\ (y : f64) => console::write_line (dasha_line moon (universal_value r::ut) theirs y))
+                := yoginis = dyn (section_lines "## Yogini Dasa" lines) |> listm::fold keep_mahadasha [] |> listm::rev
+                [ 365.25; 365.2425; 365.256363 ] |> listm::iter (\ (y : f64) => console::write_line (yogini_line moon (universal_value r::ut) yoginis y))
+                := ashtottaris = dyn (section_lines "## Ashtottari Dasa" lines) |> listm::fold keep_mahadasha [] |> listm::rev
+                [ 365.25; 365.2425; 365.256363 ] |> listm::iter (\ (y : f64) => console::write_line (ashtottari_line moon (universal_value r::ut) ashtottaris y))
+            | None => console::write_line "VAULT-CHECK dasha no-moon-claim"
+            := panchangs = dyn (first_record lines) |> listm::fold keep_panchang [] |> listm::rev
+            := ours = our_degrees d b "Sun" |> optionm::bind (\ (s : f64) => our_degrees d b "Moon" |> optionm::map (\ (m : f64) => s, m))
+            ?= claimed_sun claims ?|
+            | Some sun =>
+                ?= claimed_moon claims ?|
+                | Some moon => panchangs |> listm::iter (\ (p : panchang_claim) => console::write_line (panchang_line (sun, moon) ours p))
+                | None => console::write_line "VAULT-CHECK panchang no-moon-claim"
+            | None => console::write_line "VAULT-CHECK panchang no-sun-claim"
+            := scoped = first_record lines
+            := clocks = dyn scoped |> listm::fold keep_clock [] |> listm::rev
+            ?= zone_days scoped ?|
+            | Some zone =>
+                ?= local_day scoped ?|
+                | Some birth_day =>
+                    clocks |> listm::iter (\ (c : clock_claim) => [ CentreGeometric; CentreRefracted; UpperLimbRefracted ] |> listm::iter (\ (disc : rise_disc) => console::write_line (clock_line d b zone birth_day c disc)))
+                | None => console::write_line "VAULT-CHECK clock no-local-day"
+            | None => console::write_line "VAULT-CHECK clock no-zone"
+            console::write_line ("VAULT-CHECK claims=" ++#? (listm::length claims : i32) ++# " panchang_claims=" ++#? (listm::length panchangs : i32) ++# " clock_claims=" ++#? (listm::length clocks : i32))
+            0i32
+        | None =>
+            console::write_line "VAULT-CHECK no birth record"
+            1i32
+    | None =>
+        console::write_line "VAULT-CHECK no de440s"
+        1i32
+
+///> rust
+:# a_reference_longitude_cell_reads_as_sidereal_degrees =
+    (longitude_text_of "12 Cp 30' 36.00\"", longitude_text_of " 3 Ar 00' 00.00\"", longitude_text_of "12 Xx 30' 36.00\"")
+    |> _assert_eq (Some 282.51, Some 3.0, None)
+
+///> rust
+:# a_table_row_gives_the_body_name_without_its_karaka_or_retrograde_mark =
+    := rows = [ "Jupiter (R) - MK | 10 Le 00' 00.00\" | x | 1 | Le | Le"; "Ketu  | 1 Ge 00' 00.00\" | x | 1 | Ge | Cp"; "Body | Longitude | x | x | x | x" ]
+    := names = rows |> listm::map (\ (l : string) => claim_of l |> optionm::map claim_body)
+    names |> _assert_eq [ Some "Jupiter"; Some "Ketu"; None ]
+
+///> rust
+:# a_birth_record_reads_universal_time_and_the_signed_place =
+    := lines = [ "Universal Time (UT/GMT) | 2000-01-01 12:00"; "Latitude, Longitude | (-10.5, -40.25) Somewhere" ]
+    (birth_of lines |> optionm::map (\ ((birth_record b) : birth_record) => universal_value b::ut, b::latitude, b::longitude))
+    |> _assert_eq (Some (2451545.0, -10.5, -40.25))
+
+///> rust
+:# a_signed_gap_wraps_across_aries =
+    (signed_arcsec 359.0 1.0, signed_arcsec 1.0 359.0) |> _assert_eq (-7200.0, 7200.0)
+
+///> rust
+:# a_bare_float_is_not_a_claimed_longitude fails "(claimed_longitude : *)" =
+    claim_degrees 1.0 |> ignore
+
+///> rust
+:# a_panchang_row_reads_its_kind_and_percent_left_and_other_rows_are_skipped =
+    := rows = [ "Tithi | Some Name (Ra) (12.50% left)"; "Karana | Other (Mo) (3.25% left)"; "Tithi: Name (Ra) (12,50% restantes)"; "Sunrise | 6:00:00 (February 1)" ]
+    rows |> listm::map (\ (l : string) => panchang_claim_of l |> optionm::map (\ (p : panchang_claim) => kind_text (claim_kind p), claim_left p))
+    |> _assert_eq [ Some ("tithi", 12.5); Some ("karana", 3.25); None; None ]
+
+///> rust
+:# percent_left_follows_the_elongation_for_tithi_and_karana_and_the_sum_for_yoga =
+    := yoga = left_percent YogaKind 350.0 20.0
+    (left_percent TithiKind 10.0 19.0, left_percent KaranaKind 10.0 13.0, yoga > 24.999999 && yoga < 25.000001, left_percent NakshatraKind 0.0 0.0)
+    |> _assert_eq (25.0, 50.0, !+, 100.0)
+
+///> rust
+:# a_bare_float_is_not_a_panchang_claim fails "(panchang_claim : *)" =
+    claim_left 1.0 |> ignore
+
+///> rust
+:# panchang_claims_after_a_second_birth_record_belong_to_another_chart =
+    := lines = [ "Universal Time (UT/GMT) | 2000-01-01 12:00"; "Tithi | A (Ra) (10.00% left)"; "Universal Time (UT/GMT) | 2001-01-01 12:00"; "Tithi | B (Su) (90.00% left)" ]
+    (first_record lines |> listm::fold keep_panchang [] |> listm::map claim_left) |> _assert_eq [ 10.0 ]
+
+///> rust
+:# a_sunrise_row_reads_its_clock_seconds_and_day_and_other_rows_are_skipped =
+    := rows = [ "Sunrise | 6:00:30 (February 7)"; "Sunset | 18:30:00 (March 12)"; "Tithi | A (Ra) (10.00% left)" ]
+    rows |> listm::map (\ (l : string) => clock_claim_of l |> optionm::map (\ (c : clock_claim) => claim_rising c, claim_seconds c, claim_day c))
+    |> _assert_eq [ Some (!+, 21630.0, 7i32); Some (!-, 66600.0, 12i32); None ]
+
+///> rust
+:# the_zone_is_local_birth_time_minus_universal_time =
+    := lines = [ "Birth Time (local time) | 2000-01-01 09:00 (Manually: GMT-03:00)"; "Universal Time (UT/GMT) | 2000-01-01 12:00" ]
+    (zone_days lines |> optionm::map (\ (z : f64) => z * 24.0), local_day lines) |> _assert_eq (Some (0.0 - 3.0), Some 1i32)
+
+///> rust
+:# a_bare_float_is_not_a_clock_claim fails "(clock_claim : *)" =
+    claim_seconds 1.0 |> ignore
+
+///> rust
+:# a_section_keeps_only_the_lines_under_its_own_heading =
+    section_lines "## B" [ "## A"; "a1"; "## B (note)"; "b1"; "b2"; "## C"; "c1" ] |> _assert_eq [ "b1"; "b2" ]
+
+///> rust
+:# yogini_starts_follow_the_sequence_by_lord_and_add_up_their_years =
+    := starts = yogini_starts 0.000001 0.0 365.25
+    (starts |> listm::map fst |> listm::fold (\ (acc : list string) (s : string) => ? listm::length acc < 3i32 ?> acc ++ [ s ] |: acc) [], listm::length starts)
+    |> _assert_eq ([ "Mars"; "Merc"; "Sat" ], 24i32)
+
+///> rust
+:# the_ashtottari_rotation_starts_at_the_birth_lord_and_keeps_all_eight =
+    (ashtottari_rotation RahuLord |> listm::map lord_abbreviation, ashtottari_starts 80.0 0.0 365.25 |> listm::length) |> _assert_eq ([ "Rah"; "Ven"; "Sun"; "Moon"; "Mars"; "Merc"; "Sat"; "Jup" ], 8i32)

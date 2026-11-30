@@ -1,0 +1,60 @@
+///- --package .
+:# identity_sidecar static =
+    :< testing
+
+:< sm'_operators
+
+:== sidecar = { version : option string; content8 : option string; sourceSha16 : option string; builtUtc : option string }
+
+:! !! build_identity = { version : string; content8 : string; source8 : string; date : string }
+
+:= folder_of (path : string) : string =
+    := cut : i32 = max (sm'::last_index_of "/" path) (sm'::last_index_of "\\" path)
+    ? cut < 0i32 ?> "." |: sm'::substring 0i32 cut path
+
+:= sidecar_path_beside (executable : string) : string = folder_of executable ++# "/build-identity.json"
+
+:= identity_of_json (text : string) : option build_identity =
+    ? sm'::trim text = "" || not (sm'::starts_with "{" (sm'::trim text))
+    ?> None
+    |:
+        := s : sidecar = json::decode text
+        ?= s::version ?|
+        | Some v =>
+            ?= s::sourceSha16 ?|
+            | Some h =>
+                := c = s::content8 |> optionm'::default_value ""
+                := d = s::builtUtc |> optionm'::default_value ""
+                Some (build_identity { version = v; content8 = c; source8 = sm'::substring 0i32 8i32 h; date = sm'::substring 0i32 10i32 d })
+            | None => None
+        | None => None
+
+:= identity_line (name : string) ((build_identity b) : build_identity) : string =
+    name ++# " " ++# b::version ++# " (" ++# b::source8 ++# " " ++# b::date ++# ")"
+
+:= version_line_from (name : string) (text : string) : string =
+    ?= identity_of_json text ?|
+    | Some b => identity_line name b
+    | None => name ++# " unversioned (no build-identity.json beside the binary)"
+
+:= version_line (name : string) : string =
+    version_line_from name (file_system::read_text_or_empty (sidecar_path_beside (env::current_executable ())))
+
+///> rust
+:# a_sidecar_gives_name_version_source_and_date =
+    := text = "{\"sourceSha16\":\"77f68083717eaea9\",\"builtUtc\":\"2026-11-25T06:40:05\",\"version\":\"2026.1125.3+c7096e9f\",\"content8\":\"c7096e9f\"}"
+    version_line_from "zeta_height" text |> _assert_eq "zeta_height 2026.1125.3+c7096e9f (77f68083 2026-11-25)"
+
+///> rust
+:# a_missing_or_partial_sidecar_reads_as_unversioned =
+    (version_line_from "zeta_height" "", version_line_from "zeta_height" "{\"version\":\"1\"}", version_line_from "zeta_height" "not json")
+    |> _assert_eq ("zeta_height unversioned (no build-identity.json beside the binary)", "zeta_height unversioned (no build-identity.json beside the binary)", "zeta_height unversioned (no build-identity.json beside the binary)")
+
+///> rust
+:# the_sidecar_sits_in_the_binary_folder_on_both_separators =
+    (sidecar_path_beside "C:\\bin\\zeta_height.exe", sidecar_path_beside "/root/bin/zeta_height", sidecar_path_beside "zeta_height")
+    |> _assert_eq ("C:\\bin/build-identity.json", "/root/bin/build-identity.json", "./build-identity.json")
+
+///> rust
+:# a_bare_record_is_not_a_build_identity fails "(build_identity : *)" =
+    identity_line "x" { version = "1"; content8 = ""; source8 = ""; date = "" } |> ignore

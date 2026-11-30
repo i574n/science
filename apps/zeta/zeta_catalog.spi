@@ -1,0 +1,124 @@
+///- --package .
+:# zeta_catalog static =
+    :< testing
+
+:< zeta
+
+:~ zeta_at (s : complex) : complex =
+    ? s::re < 0.0 ?> zeta_balanced s |: zeta_em_terms (terms_for (distance s::im 0.0)) s
+
+:= row (s_re : f64) (s_im : f64) (z_re : f64) (z_im : f64) : complex * complex =
+    { re = s_re; im = s_im }, { re = z_re; im = z_im }
+
+:~ matches (tolerance : f64) (ok : bool) (point : complex * complex) : bool =
+    := s, expected = point
+    ok && c_distance (zeta_at s) expected < tolerance
+
+:= imaginary_axis () : list (complex * complex) =
+    [
+        row 0.0 10.0 1.756468592974963 (0.0 - 0.10151198543617117)
+        row 0.0 20.0 (0.0 - 0.05387338122970365) (0.0 - 1.7306610438309435)
+        row 0.0 30.0 (0.0 - 1.265122080538538) (0.0 - 0.6023204105605986)
+        row 0.0 40.0 0.6337972539673052 (0.0 - 2.394846950499272)
+        row 0.0 50.0 (0.0 - 1.4712125886253156) 0.1199802326850745
+        row 0.0 60.0 1.3090142318386198 0.8539064694153011
+        row 0.0 70.0 (0.0 - 1.3246136758869096) 2.5275896369822415
+        row 0.0 80.0 (0.0 - 2.5633727993572686) 4.2225663808497975
+        row 0.0 90.0 1.6917758955606856 7.643586059379629
+        row 0.0 100.0 6.51721042625301 0.18128842533791736
+    ]
+
+:= critical_strip () : list (complex * complex) =
+    [
+        row 0.5 14.134725 0.00000001767429841384904 (0.0 - 0.00000011102028930923116)
+        row 0.75 20.5 0.29344657597687224 (0.0 - 0.49494246097337435)
+        row 1.25 30.1 0.5612352676213629 (0.0 - 0.3708223296098184)
+        row 0.25 40.0 0.7344057041679518 (0.0 - 1.5656813889303969)
+        row 1.0 50.0 0.44103873082309397 0.281582455029683
+        row 0.01 0.01 (0.0 - 0.5091873433665667) (0.0 - 0.00939202213994577)
+    ]
+
+:= real_above_one () : list (complex * complex) =
+    [
+        row 2.0 0.0 1.6449340668482264 0.0
+        row 3.0 0.0 1.2020569031595942 0.0
+        row 4.0 0.0 1.0823232337111381 0.0
+        row 5.0 0.0 1.03692775514337 0.0
+        row 10.0 0.0 1.000994575127818 0.0
+        row 20.0 0.0 1.0000009539620338 0.0
+        row 50.0 0.0 1.0000000000000009 0.0
+    ]
+
+:= small_primes () : list f64 =
+    [
+        2.0
+        3.0
+        5.0
+        7.0
+        11.0
+        13.0
+        17.0
+        19.0
+        23.0
+        29.0
+        31.0
+        37.0
+        41.0
+        43.0
+        47.0
+        53.0
+        59.0
+        61.0
+        67.0
+        71.0
+    ]
+
+:~ ^ euler_product (s : f64) (primes : list f64) (acc : f64) : f64 =
+    ?= primes ?|
+    | p :: rest => euler_product s rest (acc / (1.0 - exp (0.0 - s * log p)))
+    | [] => acc
+
+:~ euler_gap (s : f64) : f64 =
+    := z = zeta_at { re = s; im = 0.0 }
+    distance z::re (euler_product s (small_primes ()) 1.0)
+
+:~ real_and_above_one (ok : bool) (point : complex * complex) : bool =
+    := s, _ = point
+    := z = zeta_at s
+    ok && z::im = 0.0 && z::re > 1.0
+
+///> rust
+///> gleam
+:# zeta_matches_mpmath_on_the_imaginary_axis =
+    imaginary_axis () |> listm::fold (matches 0.0000000001) !+ |> _assert_eq !+
+
+///> rust
+///> gleam
+:# zeta_matches_mpmath_in_the_critical_strip_and_near_the_origin =
+    critical_strip () |> listm::fold (matches 0.000000000001) !+ |> _assert_eq !+
+
+///> rust
+///> gleam
+:# zeta_is_real_above_one_and_matches_mpmath =
+    (
+        real_above_one () |> listm::fold (matches 0.000000000001) !+,
+        real_above_one () |> listm::fold real_and_above_one !+
+    )
+    |> _assert_eq (!+, !+)
+
+///> rust
+///> gleam
+:# the_euler_product_over_the_primes_below_seventy_two_approaches_zeta =
+    (
+        [ 2.0; 2.5; 3.0; 3.5; 4.0; 4.5; 5.0 ] |> listm::fold (\ ok s => ok && euler_gap s < 0.01) !+,
+        euler_gap 2.0 > 0.004 && euler_gap 2.0 < 0.0042,
+        euler_gap 5.0 < 0.000000003
+    )
+    |> _assert_eq (!+, !+, !+)
+
+///> rust
+///> gleam
+:# the_pole_at_one_has_residue_one_and_the_euler_mascheroni_constant_next =
+    := h = 0.00000095367431640625
+    := z = zeta_at { re = 1.0 + h; im = 0.0 }
+    (distance (h * z::re) (1.0 + 0.5772156649015329 * h) < 0.0000000001) |> _assert_eq !+

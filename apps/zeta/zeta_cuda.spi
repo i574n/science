@@ -1,0 +1,58 @@
+///- --package .
+:# zeta_cuda static =
+    :< testing
+
+:< zeta
+
+:! !! managed_buffer = u64
+
+:= managed_doubles (n : i32) : managed_buffer =
+    managed_buffer ($"[](int n) { double * q; cudaMallocManaged(&q, n * sizeof(double)); return (unsigned long long)q; }(!n)" : u64)
+
+:= read_slot ((managed_buffer p) : managed_buffer) (i : i32) : f64 = $"((double *)!p)[!i]" : f64
+
+:= write_slot ((managed_buffer p) : managed_buffer) (i : i32) (v : f64) : () = $"((double *)!p)[!i] = !v" : ()
+
+:= release ((managed_buffer p) : managed_buffer) : () = $"cudaFree((void *)!p)" : ()
+
+:= thread_index () : i32 = $"threadIdx.x + blockIdx.x * blockDim.x" : i32
+
+:~ ^ count_from (t : f64) (left : f64) (step : f64) (negative : bool) (acc : f64) : f64 =
+    ? left <= 0.0
+    ?> acc
+    |:
+        := now = riemann_siegel_z t < 0.0
+        count_from (t + step) (left - 1.0) step now (? now <> negative ?> acc + 1.0 |: acc)
+
+:= thread_scan (buffer : managed_buffer) : () =
+    := i = thread_index ()
+    := from = read_slot buffer 0i32
+    := step = read_slot buffer 1i32
+    := per_thread = read_slot buffer 2i32
+    := start = from + (conv i : f64) * per_thread * step
+    write_slot buffer (i + 4i32) (count_from (start + step) per_thread step (riemann_siegel_z start < 0.0) 0.0)
+
+:~ ^ sum_slots (buffer : managed_buffer) (i : i32) (n : i32) (acc : f64) : f64 =
+    ? i >= n ?> acc |: sum_slots buffer (i + 1i32) n (acc + read_slot buffer (i + 4i32))
+
+:= scan_on_device () : () =
+    := blocks = 45i32
+    := threads = 200i32
+    := buffer = managed_doubles (dyn (blocks * threads + 4i32))
+    write_slot buffer 0i32 (dyn 100.0)
+    write_slot buffer 1i32 (dyn 0.01)
+    write_slot buffer 2i32 (dyn 10.0)
+    := (managed_buffer p) = buffer
+    := _ = join_backend CudaDevice
+        thread_scan (managed_buffer p)
+    $"kernel<<<!blocks, !threads>>>(!p)" : ()
+    $"cudaDeviceSynchronize()" : ()
+    := total = sum_slots buffer 0i32 (dyn (blocks * threads)) 0.0
+    $'printf("KERNEL device changes %.0f\\n", !total)' : ()
+    release buffer
+
+:= main () : i32 =
+    := _ = join_backend CudaHost
+        scan_on_device ()
+    $"kernel()" : ()
+    0i32

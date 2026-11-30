@@ -1,0 +1,61 @@
+///- --package .
+:# bench_pair static =
+    :< testing
+
+:< sm'_operators
+:< spk_daf
+:< spk_file
+:< global_school
+:< koota
+
+:== school_scores = { classic : guna_interval; simple : guna_interval; rules : guna_interval }
+
+:! !! pair_scores = { schools : school_scores; global : score_interval; kootas : list guna_interval }
+
+:= moon_places (day : day_charts) : option place_set =
+    place_set_of (charts_in day |> listm::map (longitude_of BodyMoon))
+
+:= scores_with (b : place_set) (g : place_set) (s : score_interval) : pair_scores =
+    := classical = school_interval Classical b g
+    := simplified = school_interval Simplified b g
+    := schools = { classic = classical; simple = simplified; rules = rule_interval b g }
+    pair_scores { schools = schools; global = s; kootas = koota_intervals b g }
+
+:= scores_of (bride : day_charts) (groom : day_charts) : option pair_scores =
+    moon_places bride
+    |> optionm::bind (\ (b : place_set) =>
+        moon_places groom
+        |> optionm::bind (\ (g : place_set) =>
+            certified_score bride groom 12i32
+            |> optionm::map (scores_with b g)))
+
+:= pair_from_file (d : daf_bytes) (bride : civil_date) (groom : civil_date) : option pair_scores =
+    := day_of = dyn (\ (c : civil_date) => day_from_civil d c None)
+    day_of bride |> optionm::bind (\ (b : day_charts) => day_of groom |> optionm::bind (scores_of b))
+
+:= classical_of ((pair_scores p) : pair_scores) : guna_interval = p::schools::classic
+
+:= simplified_of ((pair_scores p) : pair_scores) : guna_interval = p::schools::simple
+
+:= rules_of ((pair_scores p) : pair_scores) : guna_interval = p::schools::rules
+
+:= global_of ((pair_scores p) : pair_scores) : score_interval = p::global
+
+:= kootas_of ((pair_scores p) : pair_scores) : list guna_interval = p::kootas
+
+///> rust
+:# a_bare_interval_pair_is_not_pair_scores fails "(pair_scores : *)" =
+    classical_of (1.0, 2.0) |> ignore
+
+///> rust
+:# a_bride_day_crossing_ashwini_into_bharani_moves_both_schools_into_intervals =
+    := scores =
+        day_of_moons [ 12.0; 14.0 ]
+        |> optionm::bind (\ (bride : day_charts) => day_of_moons [ 70.0; 70.0 ] |> optionm::bind (scores_of bride))
+    ?= scores ?|
+    | Some p =>
+        := c = classical_of p
+        := g = global_of p
+        (width_of (rules_of p) >= 8.0, width_of c >= 8.0, score_low g < score_high g, score_terms g)
+        |> _assert_eq (!+, !+, !+, 972i32)
+    | None => failwith "two synthetic days score"

@@ -1,0 +1,67 @@
+///- --package .
+:# siddhanta_drift static =
+    :< testing
+
+:< sm'_operators
+:< astro
+:< spk_daf
+:< spk_file
+:< nodes
+:< siddhanta
+
+:= target_of (g : graha) : i32 =
+    ?= g ?|
+    | SiddhantaSun => 10i32
+    | SiddhantaMoon => 301i32
+    | SiddhantaMars => 4i32
+    | SiddhantaJupiter => 5i32
+    | SiddhantaSaturn => 6i32
+
+:= signed_gap (a : f64) (b : f64) : f64 = wrap (a - b + 180.0) 360.0 - 180.0
+
+:= true_sidereal (d : daf_bytes) (g : graha) (jd : f64) : option f64 =
+    := aya = true_ayanamsa_degrees (true_ayanamsa_at jd)
+    longitude_from_file d (target_of g) jd |> optionm::map (\ (l : f64) => wrap (l - aya) 360.0)
+
+:= sample_in (year : i32) (k : i32) : f64 =
+    := start = 2451545.0 + 365.25 * (conv (year - 2000i32) : f64)
+    := golden = 0.6180339887498949 * (conv k : f64)
+    start + 36525.0 * (golden - math::floor golden)
+
+:~ ^ century_sum (d : daf_bytes) (g : graha) (year : i32) (k : i32) (n : i32) (acc : f64) : f64 =
+    ? k >= n
+    ?> acc / (conv n : f64)
+    |:
+        := jd = sample_in year k
+        ?= ahargana_of jd ?|
+        | Some a =>
+            := classical = siddhantic_value (mean_longitude g a)
+            := gap =
+                ?= true_sidereal d g jd ?|
+                | Some t => signed_gap classical t
+                | None => 0.0
+            century_sum d g year (k + 1i32) n (acc + gap)
+        | None => century_sum d g year (k + 1i32) n acc
+
+:= century_line (d : daf_bytes) (n : i32) (year : i32) : string =
+    := cell = \ (g : graha) => "" ++#? century_sum d g year 0i32 n 0.0
+    "C" ++#? year
+    ++# " sun=" ++# cell SiddhantaSun
+    ++# " moon=" ++# cell SiddhantaMoon
+    ++# " mars=" ++# cell SiddhantaMars
+    ++# " jupiter=" ++# cell SiddhantaJupiter
+    ++# " saturn=" ++# cell SiddhantaSaturn
+    ++# " deg"
+
+:= main () : i32 =
+    := n : i32 = env::number_or "SAMPLES" 200i32
+    ?= env::try_get_environment_variable "SPIRAL_DE440" |> optionm::bind ephemeris_at ?|
+    | Some d =>
+        := years : array i32 = arraym::init (dyn 11i32) (\ i => 1550i32 + 100i32 * i)
+        := text = years |> arraym::fold (\ acc y => acc ++# century_line d n y ++# "\n") ""
+        file_system::write_all_text (env::get_environment_variable "OUT") text
+        console::write_line text
+        0i32
+    | None =>
+        console::write_line "SPIRAL_DE440 must name a readable de440.bsp"
+        1i32

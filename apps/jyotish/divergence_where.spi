@@ -1,0 +1,184 @@
+///- --package .
+:# divergence_where static =
+    :< testing
+
+:< sm'_operators
+:< bench_rows
+:< rank_stats
+
+:! !! slow_row = { key : string; low : f64; high : f64; brides : list i32; grooms : list i32 }
+
+:= numbers_of (text : string) : list i32 =
+    sm'::split "," text |> array
+    |> arraym::fold (\ (acc : list i32) (part : string) =>
+        ?= sm'::trim part |> convert::try_convert ?|
+        | Some (n : i32) => n :: acc
+        | None => acc) []
+    |> listm::rev
+
+:= slow_row_of (line : string) : option slow_row =
+    := f : array string = sm'::split "\t" line |> array
+    ?= float_of (field f 2i32) ?|
+    | Some lo =>
+        float_of (field f 3i32)
+        |> optionm::map (\ (hi : f64) =>
+            := key = field f 0i32 ++# "\t" ++# field f 1i32
+            slow_row { key = key; low = lo; high = hi; brides = numbers_of (field f 4i32); grooms = numbers_of (field f 5i32) })
+    | None => None
+
+:= slow_mid ((slow_row r) : slow_row) : f64 = 0.5 * (r::low + r::high)
+
+:= slow_width ((slow_row r) : slow_row) : f64 = r::high - r::low
+
+:= slow_key ((slow_row r) : slow_row) : string = r::key
+
+:= bride_count ((slow_row r) : slow_row) : i32 = listm::length r::brides
+
+:= groom_count ((slow_row r) : slow_row) : i32 = listm::length r::grooms
+
+:= single_cell ((slow_row r) : slow_row) : i32 =
+    ?= r::brides ?|
+    | [ b ] =>
+        ?= r::grooms ?|
+        | [ g ] => b * 27i32 + g
+        | _ => 0i32 - 1i32
+    | _ => 0i32 - 1i32
+
+:= key_of_line (line : string) : string =
+    := f : array string = sm'::split "\t" line |> array
+    field f 0i32 ++# "\t" ++# field f 1i32
+
+:= precision_class (r : slow_row) : i32 =
+    := b = ? bride_count r > 1i32 ?> 1i32 |: 0i32
+    := g = ? groom_count r > 1i32 ?> 1i32 |: 0i32
+    b * 2i32 + g
+
+:= class_name (k : i32) : string =
+    ? k = 0i32 ?> "one_one" |: (? k = 1i32 ?> "one_many" |: (? k = 2i32 ?> "many_one" |: "many_many"))
+
+:= narrow_share (mids : array f64) (widths : array f64) : f64 =
+    := lo = mids |> arraym::fold (\ (m : f64) (x : f64) => ? x < m ?> x |: m) 1000000.0
+    := hi = mids |> arraym::fold (\ (m : f64) (x : f64) => ? x > m ?> x |: m) (0.0 - 1000000.0)
+    := limit = 0.05 * (hi - lo)
+    := narrow = widths |> arraym::fold (\ (acc : i32) (w : f64) => ? w < limit ?> acc + 1i32 |: acc) 0i32
+    (conv narrow : f64) / (conv (am'::length widths : i32) : f64)
+
+:= gaps (a : array f64) (b : array f64) : array f64 =
+    := ra = ranks a
+    := rb = ranks b
+    := n : f64 = conv (am'::length a : i32)
+    := idx : array i32 = arraym::init (dyn (am'::length a)) (\ (i : i32) => i)
+    idx |> arraym::map (\ (i : i32) => := d = am'::index i ra - am'::index i rb in (? d < 0.0 ?> 0.0 - d |: d) / n)
+
+:= subset (xs : array f64) (keep : array bool) : array f64 =
+    := idx : array i32 = arraym::init (dyn (am'::length xs)) (\ (i : i32) => i)
+    idx |> am'::choose (\ (i : i32) => ? am'::index i keep ?> Some (am'::index i xs) |: None)
+
+:= class_line (classes : array i32) (c : array f64) (g : array f64) (gap : array f64) (k : i32) : string =
+    := keep = classes |> arraym::map (\ (x : i32) => x = k)
+    := cs = subset c keep
+    := gs = subset g keep
+    := n : i32 = am'::length cs
+    ? n < 3i32
+    ?> "BY_PRECISION class=" ++# class_name k ++# " n=" ++#? n
+    |:
+        := mean_gap = mean (subset gap keep)
+        := rho = spearman cs gs
+        "BY_PRECISION class=" ++# class_name k ++# " n=" ++#? n ++# " spearman_classical_global=" ++#? rho ++# " mean_rank_gap=" ++#? mean_gap
+
+:! !! cell_gap = { cell : i32; count : i32; gap : f64 }
+
+:= cell_gaps (cells : array i32) (gap : array f64) (least : i32) : list cell_gap =
+    := idx : array i32 = arraym::init (dyn (am'::length cells)) (\ (i : i32) => i)
+    := all : array i32 = arraym::init (dyn 729i32) (\ (k : i32) => k)
+    all
+    |> arraym::fold (\ (acc : list cell_gap) (k : i32) =>
+        := sum, n =
+            idx |> arraym::fold (\ (s : f64 * i32) (i : i32) => := total, count = s in ? am'::index i cells = k ?> (total + am'::index i gap, count + 1i32) |: s) (0.0, 0i32)
+        ? n >= least ?> cell_gap { cell = k; count = n; gap = sum / (conv n : f64) } :: acc |: acc) []
+
+:= gap_of ((cell_gap c) : cell_gap) : f64 = c::gap
+
+:= cell_of ((cell_gap c) : cell_gap) : i32 = c::cell
+
+:= cell_text ((cell_gap c) : cell_gap) : string =
+    := b = c::cell / 27i32
+    := bride = b + 1i32
+    := groom = c::cell - b * 27i32 + 1i32
+    "b" ++#? bride ++# "-g" ++#? groom ++# ":n" ++#? c::count ++# ":" ++#? c::gap
+
+:~ ^ top_cells (xs : list cell_gap) (k : i32) (acc : list cell_gap) : list cell_gap =
+    ? k <= 0i32
+    ?> listm::rev acc
+    |:
+        ?= xs ?|
+        | first :: _ =>
+            := best = xs |> listm::fold (\ (m : cell_gap) (x : cell_gap) => ? gap_of x > gap_of m ?> x |: m) first
+            := rest = xs |> listm::fold (\ (keep : list cell_gap) (x : cell_gap) => ? cell_of x = cell_of best ?> keep |: x :: keep) []
+            top_cells rest (k - 1i32) (best :: acc)
+        | [] => listm::rev acc
+
+:= main () : i32 =
+    := score_lines : array string = sm'::split "\n" (file_system::read_all_text (env::get_environment_variable "SCORES")) |> array |> am'::choose (\ (l : string) => ? sm'::trim l = "" ?> None |: Some l)
+    := slow_lines : array string = sm'::split "\n" (file_system::read_all_text (env::get_environment_variable "SLOW")) |> array |> am'::choose (\ (l : string) => ? sm'::trim l = "" ?> None |: Some l)
+    := n_scores : i32 = am'::length score_lines
+    := n_slow : i32 = am'::length slow_lines
+    := n = ? n_scores < n_slow ?> n_scores |: n_slow
+    := rows_idx : array i32 = arraym::init (dyn n) (\ (i : i32) => i)
+    := pairs : array (midpoints * slow_row) =
+        rows_idx
+        |> am'::choose (\ (i : i32) =>
+            := line = am'::index i score_lines
+            ?= midpoints_of line ?|
+            | Some m =>
+                ?= slow_row_of (am'::index i slow_lines) ?|
+                | Some r => ? slow_key r = key_of_line line ?> Some (m, r) |: None
+                | None => None
+            | None => None)
+    := joined : i32 = am'::length pairs
+    := misaligned = n - joined
+    console::write_line ("WHERE scores=" ++#? n_scores ++# " slow=" ++#? n_slow ++# " joined=" ++#? joined ++# " misaligned=" ++#? misaligned)
+    ? joined < 3i32
+    ?>
+        console::write_line "WHERE too few joined rows"
+        2i32
+    |:
+        := c = pairs |> arraym::map (\ (p : midpoints * slow_row) => := m, _ = p in classical_of m)
+        := g = pairs |> arraym::map (\ (p : midpoints * slow_row) => := m, _ = p in global_of m)
+        := rows = pairs |> arraym::map (\ (p : midpoints * slow_row) => := _, r = p in r)
+        := sl = rows |> arraym::map slow_mid
+        console::write_line ("SLOW_SPEARMAN slow_global=" ++#? spearman sl g ++# " slow_classical=" ++#? spearman sl c)
+        console::write_line ("SLOW_KENDALL_TAU_B slow_global=" ++#? kendall_tau_b sl g ++# " slow_classical=" ++#? kendall_tau_b sl c)
+        console::write_line ("SLOW_OPPOSITE_HALVES slow_global=" ++#? opposite_halves sl g ++# " slow_classical=" ++#? opposite_halves sl c)
+        console::write_line ("SLOW_NARROW share_width_under_5pct_of_range=" ++#? narrow_share sl (rows |> arraym::map slow_width))
+        := gap = gaps c g
+        := classes = rows |> arraym::map precision_class
+        [ 0i32; 1i32; 2i32; 3i32 ] |> listm::iter (\ (k : i32) => console::write_line (class_line classes c g gap k))
+        := cells = rows |> arraym::map single_cell
+        := found = cell_gaps cells gap 20i32
+        := best_cells : list cell_gap = top_cells found 8i32 []
+        := texts : list string = best_cells |> listm::map cell_text
+        := top = texts |> listm::fold (\ (acc : string) (t : string) => acc ++# " " ++# t) ""
+        := found_count : i32 = listm::length found
+        console::write_line ("TOP_GAP_NAKSHATRA_PAIRS cells=" ++#? found_count ++# top)
+        0i32
+
+///> rust
+:# a_slow_line_gives_its_midpoint_width_and_moon_nakshatras =
+    ?= slow_row_of "Q1\tQ2\t0.1\t0.3\t4,5\t12" ?|
+    | Some r => (slow_mid r, bride_count r, groom_count r, single_cell r, precision_class r) |> _assert_eq (0.2, 2i32, 1i32, 0i32 - 1i32, 2i32)
+    | None => failwith "a full slow line parses"
+
+///> rust
+:# a_single_nakshatra_pair_lands_in_one_of_729_cells =
+    ?= slow_row_of "Q1\tQ2\t0\t0\t26\t26" ?|
+    | Some r => (single_cell r, key_of_line "Q1\tQ2\t9") |> _assert_eq (728i32, "Q1\tQ2")
+    | None => failwith "a full slow line parses"
+
+///> rust
+:# rank_gaps_are_zero_for_the_same_order_and_large_for_the_reverse =
+    (gaps ;[ 1.0; 2.0; 3.0 ] ;[ 1.0; 2.0; 3.0 ] |> list_of, gaps ;[ 1.0; 2.0 ] ;[ 2.0; 1.0 ] |> list_of) |> _assert_eq ([ 0.0; 0.0; 0.0 ], [ 0.5; 0.5 ])
+
+///> rust
+:# a_bare_record_is_not_a_slow_row fails "(slow_row : *)" =
+    slow_mid 0.5 |> ignore

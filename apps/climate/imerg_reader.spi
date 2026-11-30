@@ -1,0 +1,74 @@
+///- --package .
+:# imerg_reader static =
+    :< testing
+
+:< sm'_operators
+
+:= day_of (stamp : string) : option i32 =
+    ? (sm'::length stamp : i32) < 10i32
+    ?> None
+    |:
+        ?=
+            hourly_readers::int_of (sm'::substring 0i32 4i32 stamp),
+            hourly_readers::int_of (sm'::substring 5i32 2i32 stamp),
+            hourly_readers::int_of (sm'::substring 8i32 2i32 stamp)
+        ?|
+        | Some y, Some m, Some d =>
+            := k = ghcnd_reader::day_index y m d
+            ? k >= 0i32 && k < day_builder::period_days () ?> Some k |: None
+        | _ => None
+
+:~ mark_row (values : array_base f64) (present : array_base bool) (column : i32) (line : string) : () =
+    := f : array string = sm'::split "," line |> array
+    ?=
+        day_of (hourly_readers::field f 0i32),
+        hourly_readers::float_of (hourly_readers::field f column)
+    ?|
+    | Some k, Some v =>
+        ? v >= 0.0 ?>
+            am'::set_base values k v
+            am'::set_base present k true
+        |: ()
+    | _ => ()
+
+:= utc_days (column : i32) (text : string) : array (option f64) =
+    := n = day_builder::period_days ()
+    := values = day_builder::blank_f64 n 0.0
+    := present = day_builder::blank_bool n
+    := lines : array string = sm'::split "\n" text |> array
+    lines |> arraym::fold (\ _ line => mark_row values present column line) ()
+    arraym::init (dyn n) (\ k => ? am'::index_base k present ?> Some (am'::index_base k values) |: None)
+
+:= present_one (d : option f64) : i32 =
+    ?= d ?|
+    | Some _ => 1i32
+    | None => 0i32
+
+:= present_count (days : array (option f64)) : i32 = days |> arraym::fold (\ n d => n + present_one d) 0i32
+
+:= hundredths_at (days : array (option f64)) (k : i32) : i32 =
+    ?= am'::index k days ?|
+    | Some v => hourly_readers::hundredths v
+    | None => 0i32 - 1i32
+
+///> rust
+///> typescript
+:# an_imerg_row_is_a_utc_day_and_negative_or_missing_values_are_absent =
+    := text =
+        "date,centre_mm,mean9_mm\n2001-01-01,1.25,1.5\n2001-01-02,,0.75\n2001-01-03,-9999.9,0.0\n"
+        ++# "2000-12-31,3.0,3.0\n2021-01-01,4.0,4.0\n2020-12-31,2.5,2.0\n"
+    := centre : array (option f64) = utc_days 1i32 text
+    := mean9 : array (option f64) = utc_days 2i32 text
+    (
+        (
+            present_count centre,
+            present_count mean9,
+            hundredths_at centre 0i32,
+            hundredths_at centre 1i32,
+            hundredths_at mean9 1i32,
+            hundredths_at centre 2i32,
+            hundredths_at centre 7304i32
+        )
+        = (2i32, 4i32, 125i32, 0i32 - 1i32, 75i32, 0i32 - 1i32, 250i32)
+    )
+    |> _assert_eq true

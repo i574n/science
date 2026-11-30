@@ -1,0 +1,154 @@
+///- --package .
+:# couple_rows static =
+    :< testing
+
+:< sm'_operators
+:< global_school
+
+:| sex =
+    | Female
+    | Male
+    | UnknownSex
+
+:| split =
+    | Dev
+    | Confirmatory
+
+:| ending =
+    | Divorce
+    | Death
+    | Ongoing
+    | UnknownEnding
+
+:! !! qid = string
+
+:! !! couple = { a : qid; b : qid; births : civil_date * civil_date; sexes : sex * sex; split : split; ending : ending }
+
+:= field (f : array string) (i : i32) : string = ? i >= 0i32 && i < (am'::length f : i32) ?> am'::index i f |: ""
+
+:= int_of (text : string) : option i32 = sm'::trim text |> convert::try_convert
+
+:= is_digits (text : string) : bool =
+    := n : i32 = sm'::length text
+    n > 0i32 && (int_of text |> optionm::map (\ (v : i32) => v >= 0i32)) = Some !+
+
+:= qid_of (text : string) : option qid =
+    := t = sm'::trim text
+    := n : i32 = sm'::length t
+    ? n >= 2i32 && sm'::starts_with "Q" t && is_digits (sm'::substring 1i32 (n - 1i32) t) ?> Some (qid t) |: None
+
+:= qid_text ((qid q) : qid) : string = q
+
+:= days_in (y : i32) (m : i32) : i32 =
+    := leap = (y - (y / 4i32) * 4i32 = 0i32 && y - (y / 100i32) * 100i32 > 0i32) || y - (y / 400i32) * 400i32 = 0i32
+    ? m = 2i32 ?> (? leap ?> 29i32 |: 28i32) |: (? m = 4i32 || m = 6i32 || m = 9i32 || m = 11i32 ?> 30i32 |: 31i32)
+
+:= date_of (text : string) : option civil_date =
+    := t = sm'::trim text
+    ? (sm'::length t : i32) = 10i32
+    ?>
+        ?= int_of (sm'::substring 0i32 4i32 t) ?|
+        | Some y =>
+            ?= int_of (sm'::substring 5i32 2i32 t) ?|
+            | Some m =>
+                ?= int_of (sm'::substring 8i32 2i32 t) ?|
+                | Some d =>
+                    := valid = y >= 1850i32 && y <= 2100i32 && m >= 1i32 && m <= 12i32 && d >= 1i32 && d <= days_in y m
+                    ? valid ?> civil_date_of (julian_midnight y m d) |: None
+                | None => None
+            | None => None
+        | None => None
+    |: None
+
+:= sex_of (text : string) : sex =
+    := t = sm'::trim text
+    ? t = "F" ?> Female |: (? t = "M" ?> Male |: UnknownSex)
+
+:= split_of (text : string) : option split =
+    := t = sm'::trim text
+    ? t = "dev" ?> Some Dev |: (? t = "conf" ?> Some Confirmatory |: None)
+
+:= ending_of (text : string) : ending =
+    := t = sm'::trim text
+    ? t = "divorce" ?> Divorce |: (? t = "death" ?> Death |: (? t = "none" ?> Ongoing |: UnknownEnding))
+
+:= make_couple (a : qid) (b : qid) (births : civil_date * civil_date) (sexes : sex * sex) (e : ending) (s : split)
+    : couple
+    =
+    couple { a = a; b = b; births = births; sexes = sexes; split = s; ending = e }
+
+:= couple_of (line : string) : option couple =
+    := f : array string = sm'::split "\t" line |> array
+    ?= qid_of (field f 0i32) ?|
+    | Some a =>
+        ?= qid_of (field f 1i32) ?|
+        | Some b =>
+            ?= date_of (field f 2i32) ?|
+            | Some ab =>
+                ?= date_of (field f 3i32) ?|
+                | Some bb =>
+                    := sexes = sex_of (field f 4i32), sex_of (field f 5i32)
+                    split_of (field f 6i32) |> optionm::map (make_couple a b (ab, bb) sexes (ending_of (field f 7i32)))
+                | None => None
+            | None => None
+        | None => None
+    | None => None
+
+:= sex_rank (s : sex) : i32 =
+    ?= s ?|
+    | Female => 0i32
+    | Male => 1i32
+    | UnknownSex => 2i32
+
+:= roles_of ((couple c) : couple) : option (civil_date * civil_date) =
+    := ab, bb = c::births
+    := sa, sb = c::sexes
+    ? sex_rank sa = 0i32 && sex_rank sb = 1i32
+    ?> Some (ab, bb)
+    |: (? sex_rank sa = 1i32 && sex_rank sb = 0i32 ?> Some (bb, ab) |: None)
+
+:= is_confirmatory ((couple c) : couple) : bool =
+    ?= c::split ?|
+    | Confirmatory => !+
+    | Dev => !-
+
+:= midnights (pair : civil_date * civil_date) : f64 * f64 =
+    := bride, groom = pair
+    midnight_of bride, midnight_of groom
+
+:= has_roles (line : string) : bool =
+    ?= couple_of line |> optionm::bind roles_of ?|
+    | Some _ => !+
+    | None => !-
+
+///> rust
+:# the_julian_day_of_2000_01_01_at_midnight_is_2451544_5 =
+    (julian_midnight 2000i32 1i32 1i32, julian_midnight 1858i32 11i32 17i32) |> _assert_eq (2451544.5, 2400000.5)
+
+///> rust
+:# a_well_formed_row_is_a_couple_with_the_bride_first =
+    := row = couple_of "Q1\tQ2\t1950-03-04\t1948-12-31\tM\tF\tconf\tdivorce"
+    := expected = julian_midnight 1948i32 12i32 31i32, julian_midnight 1950i32 3i32 4i32
+    (row |> optionm::bind roles_of |> optionm::map midnights, row |> optionm::map is_confirmatory)
+    |> _assert_eq (Some expected, Some !+)
+
+///> rust
+:# february_30_a_year_before_1850_and_a_bad_qid_are_refused =
+    := bad =
+        [
+            "Q1\tQ2\t1950-02-30\t1948-12-31\tM\tF\tdev\tnone"
+            "Q1\tQ2\t1849-03-04\t1948-12-31\tM\tF\tdev\tnone"
+            "X1\tQ2\t1950-03-04\t1948-12-31\tM\tF\tdev\tnone"
+        ]
+    (bad |> listm::map (\ (l : string) => couple_of l |> optionm::map is_confirmatory))
+    |> _assert_eq [ None; None; None ]
+
+///> rust
+:# a_same_sex_pair_has_no_bride_and_groom =
+    := same = has_roles "Q1\tQ2\t1950-03-04\t1948-12-31\tF\tF\tdev\tnone"
+    := opposite = has_roles "Q1\tQ2\t1950-03-04\t1948-12-31\tF\tM\tdev\tnone"
+    (same, opposite) |> _assert_eq (!-, !+)
+
+///> rust
+:# a_bare_string_is_not_a_qid fails "(qid : *)" =
+    qid_text "Q1" |> ignore

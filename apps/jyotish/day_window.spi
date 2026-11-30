@@ -1,0 +1,107 @@
+///- --package .
+:# day_window static =
+    :< testing
+
+:< sm'_operators
+
+:| zone_source =
+    | FromBirthplace
+    | FromRegion
+    | FromDeathPlace
+    | FromCountry
+    | FromResidence
+
+:= source_rank (s : zone_source) : i32 =
+    ?= s ?|
+    | FromBirthplace => 0i32
+    | FromRegion => 1i32
+    | FromDeathPlace => 2i32
+    | FromCountry => 3i32
+    | FromResidence => 4i32
+
+:= mean_abs_error_hours (s : zone_source) : f64 =
+    ?= s ?|
+    | FromBirthplace => 0.0
+    | FromRegion => 0.09
+    | FromDeathPlace => 0.80
+    | FromCountry => 0.86
+    | FromResidence => 1.31
+
+:= edge_sigma_hours (s : zone_source) : f64 = 1.2533 * mean_abs_error_hours s
+
+:| zone_evidence =
+    | ZoneFrom : zone_source * f64
+    | NoZone
+
+:= zone_from (s : zone_source) (longitude : f64) : option zone_evidence = ? longitude < 0.0 - 180.0 || longitude > 180.0 ?> None |: Some (ZoneFrom (s, longitude / 15.0))
+
+:= better (a : zone_evidence) (b : zone_evidence) : zone_evidence =
+    ?= a, b ?|
+    | NoZone, _ => b
+    | _, NoZone => a
+    | ZoneFrom (sa, _), ZoneFrom (sb, _) => ? source_rank sb < source_rank sa ?> b |: a
+
+:= best_zone (es : list zone_evidence) : zone_evidence = es |> listm::fold better NoZone
+
+:= zone_code (e : zone_evidence) : i32 =
+    ?= e ?|
+    | ZoneFrom (s, z) => source_rank s * 100i32 + (conv (z * 10.0) : i32)
+    | NoZone => 0i32 - 1i32
+
+:| window_prior =
+    | CivilDayEdges : f64 * f64
+    | AnyZoneAveraged : f64
+    | RegistryTime : f64 * f64
+
+:= registry_time (utc_hour : f64) (sigma_hours : f64) : option window_prior = ? utc_hour < 0.0 - 2.0 || utc_hour >= 26.0 || sigma_hours <= 0.0 || sigma_hours > 2.0 ?> None |: Some (RegistryTime (utc_hour, sigma_hours))
+
+:= is_timed (p : window_prior) : bool =
+    ?= p ?|
+    | RegistryTime _ => true
+    | _ => false
+
+:= prior_of (e : zone_evidence) (recording_error_hours : f64) : window_prior =
+    := r2 = recording_error_hours * recording_error_hours
+    ?= e ?|
+    | ZoneFrom (s, zone) => CivilDayEdges (zone, sqrt (edge_sigma_hours s * edge_sigma_hours s + r2))
+    | NoZone => AnyZoneAveraged (sqrt r2)
+
+:= prior_sigma (p : window_prior) : f64 =
+    ?= p ?|
+    | CivilDayEdges (_, s) => s
+    | AnyZoneAveraged s => s
+    | RegistryTime (_, s) => s
+
+:= is_zoned (p : window_prior) : bool =
+    ?= p ?|
+    | CivilDayEdges _ => true
+    | AnyZoneAveraged _ => false
+    | RegistryTime _ => true
+
+///> rust
+///> gleam
+:# a_registry_time_is_a_narrow_window_with_its_own_error =
+    (registry_time 16.6667 0.25 |> optionm::map (\ (p : window_prior) => is_timed p, prior_sigma p < 0.5), registry_time 30.0 0.25 |> optionm::map is_timed, registry_time 10.0 0.0 |> optionm::map is_timed, is_timed (prior_of NoZone 1.0))
+    |> _assert_eq (Some (!+, !+), None, None, !-)
+
+///> rust
+///> gleam
+:# the_best_zone_source_wins_and_no_place_means_every_zone =
+    := country = zone_from FromCountry 45.0
+    := death = zone_from FromDeathPlace 30.0
+    ?= country, death ?|
+    | Some c, Some d => (zone_code (best_zone [ c; d ]), zone_code (best_zone [ NoZone; c ]), zone_code (best_zone []), zone_from FromBirthplace 200.0 |> optionm::map zone_code) |> _assert_eq (220i32, 330i32, 0i32 - 1i32, None)
+    | _ => failwith "the zones exist"
+
+///> rust
+///> gleam
+:# the_edge_blur_is_the_measured_source_error_plus_the_recording_error =
+    := near = dyn (\ (x : f64) (y : f64) => (x - y) * (x - y) < 0.000001)
+    := residence = zone_from FromResidence 0.0 |> optionm::map (\ (e : zone_evidence) => prior_of e 0.0)
+    := birthplace_one_hour = zone_from FromBirthplace 0.0 |> optionm::map (\ (e : zone_evidence) => prior_of e 1.0)
+    (residence |> optionm::map (\ (p : window_prior) => near (prior_sigma p) (1.2533 * 1.31)), birthplace_one_hour |> optionm::map (\ (p : window_prior) => near (prior_sigma p) 1.0), is_zoned (prior_of NoZone 1.0))
+    |> _assert_eq (Some !+, Some !+, !-)
+
+///> rust
+:# a_window_is_not_a_zone fails "Unification" =
+    is_zoned NoZone |> ignore

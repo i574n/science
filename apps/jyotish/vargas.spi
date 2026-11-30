@@ -1,0 +1,257 @@
+///- --package .
+:# vargas static =
+    :< testing
+
+:< sm'_operators
+:< astro
+:< jyotish
+:< moon_span
+:< chart
+
+:| varga =
+    | Rashi
+    | Hora
+    | Drekkana
+    | Saptamsa
+    | Navamsa
+    | Dasamsa
+    | Dwadasamsa
+    | Chaturthamsa
+    | Shodasamsa
+    | Vimsamsa
+    | Chaturvimsamsa
+    | Bhamsa
+    | Trimsamsa
+    | Khavedamsa
+    | Akshavedamsa
+    | Shashtiamsa
+
+:! !! varga_rashi = { varga : varga; rashi : rashi_sign }
+
+:= parts (v : varga) : i32 =
+    ?= v ?|
+    | Rashi => 1i32
+    | Hora => 2i32
+    | Drekkana => 3i32
+    | Saptamsa => 7i32
+    | Navamsa => 9i32
+    | Dasamsa => 10i32
+    | Dwadasamsa => 12i32
+    | Chaturthamsa => 4i32
+    | Shodasamsa => 16i32
+    | Vimsamsa => 20i32
+    | Chaturvimsamsa => 24i32
+    | Bhamsa => 27i32
+    | Trimsamsa => 1i32
+    | Khavedamsa => 40i32
+    | Akshavedamsa => 45i32
+    | Shashtiamsa => 60i32
+
+:= sign_from (start : i32) (steps : i32) : i32 = (start - 1i32 + steps) % 12i32 + 1i32
+
+:= by_quality (sign : i32) (movable : i32) (fixed : i32) (dual : i32) : i32 =
+    ?= sign % 3i32 ?|
+    | 1i32 => movable
+    | 2i32 => fixed
+    | _ => dual
+
+:= trimsamsa (odd : bool) (within : f64) : i32 =
+    ? odd
+    ?> (? within < 5.0 ?> 1i32 |? within < 10.0 ?> 11i32 |? within < 18.0 ?> 9i32 |? within < 25.0 ?> 3i32 |: 7i32)
+    |: (? within < 5.0 ?> 2i32 |? within < 12.0 ?> 6i32 |? within < 20.0 ?> 12i32 |? within < 25.0 ?> 10i32 |: 8i32)
+
+:= varga_of (v : varga) (s : sidereal_longitude) : varga_rashi =
+    := l = wrap (sidereal_value s) 360.0
+    := sign : i32 = conv (math::floor (l / 30.0)) + 1i32
+    := within = l - 30.0 * (conv (sign - 1i32) : f64)
+    := part : i32 = conv (math::floor (within * (conv (parts v) : f64) / 30.0))
+    := odd = sign % 2i32 = 1i32
+    := rashi =
+        ?= v ?|
+        | Rashi => sign
+        | Hora => ? odd = (part = 0i32) ?> 5i32 |: 4i32
+        | Drekkana => sign_from sign (4i32 * part)
+        | Saptamsa => sign_from (? odd ?> sign |: sign_from sign 6i32) part
+        | Navamsa => sign_from 1i32 ((sign - 1i32) * 9i32 + part)
+        | Dasamsa => sign_from (? odd ?> sign |: sign_from sign 8i32) part
+        | Dwadasamsa => sign_from sign part
+        | Chaturthamsa => sign_from sign (3i32 * part)
+        | Shodasamsa => sign_from (by_quality sign 1i32 5i32 9i32) part
+        | Vimsamsa => sign_from (by_quality sign 1i32 9i32 5i32) part
+        | Chaturvimsamsa => sign_from (? odd ?> 5i32 |: 4i32) part
+        | Bhamsa => sign_from 1i32 ((sign - 1i32) * 27i32 + part)
+        | Trimsamsa => trimsamsa odd within
+        | Khavedamsa => sign_from (? odd ?> 1i32 |: 7i32) part
+        | Akshavedamsa => sign_from (by_quality sign 1i32 5i32 9i32) part
+        | Shashtiamsa => sign_from sign part
+    varga_rashi { varga = v; rashi = rashi_wrapped rashi }
+
+:= rashi_in ((varga_rashi r) : varga_rashi) : rashi_sign = r::rashi
+
+:= varga_in ((varga_rashi r) : varga_rashi) : varga = r::varga
+
+:= vargottama (s : sidereal_longitude) : bool = rashi_in (varga_of Rashi s) = rashi_in (varga_of Navamsa s)
+
+:= varga_at (degrees : f64) (v : varga) : i32 = rashi_number (rashi_in (varga_of v (sidereal_longitude degrees)))
+
+:= in_varga (v : varga) (ds : list f64) : list i32 = ds |> listm::map (\ (d : f64) => varga_at d v)
+
+:! !! varga_set = { varga : varga; signs : list rashi_sign }
+
+:~ ^ insert_sign (x : i32) (xs : list i32) : list i32 =
+    ?= xs ?|
+    | y :: ys => ? x = y ?> xs |: (? x < y ?> x :: xs |: y :: insert_sign x ys)
+    | [] => [ x ]
+
+:~ ^ signs_between (v : varga) (d : f64) (hi : f64) (step : f64) (acc : list i32) : list i32 =
+    := next = insert_sign (varga_at d v) acc
+    ? d >= hi ?> next |: signs_between v (? d + step > hi ?> hi |: d + step) hi step next
+
+:= varga_span (v : varga) (from : sidereal_longitude) (until : sidereal_longitude) : varga_set =
+    := lo = wrap (sidereal_value from) 360.0
+    := top = wrap (sidereal_value until) 360.0
+    := hi = ? top < lo ?> top + 360.0 |: top
+    varga_set { varga = v; signs = signs_between v (dyn lo) (dyn hi) (1.0 / 120.0) [] |> listm::map rashi_wrapped }
+
+:= span_signs ((varga_set s) : varga_set) : list rashi_sign = s::signs
+
+:= span_numbers (s : varga_set) : list i32 = span_signs s |> listm::map rashi_number
+
+:= span_of (v : varga) (from : f64) (until : f64) : list i32 =
+    span_numbers (varga_span v (sidereal_longitude from) (sidereal_longitude until))
+
+:= navamsa_of_pada (p : pada_index) : varga_rashi = varga_rashi { varga = Navamsa; rashi = rashi_wrapped (pada_number p % 12i32 + 1i32) }
+
+:= span_navamsas (s : moon_span) : varga_set =
+    varga_set { varga = Navamsa; signs = span_padas s |> listm::fold (\ (acc : list i32) (k : i32) => insert_sign (k % 12i32 + 1i32) acc) [] |> listm::map rashi_wrapped }
+
+:= pada_disagrees (k : i32) : i32 =
+    ?= pada_index_of k ?|
+    | Some p =>
+        := middle = ((conv k : f64) + 0.5) * 360.0 / 108.0
+        ? rashi_number (rashi_in (navamsa_of_pada p)) = varga_at middle Navamsa ?> 0i32 |: 1i32
+    | None => 1i32
+
+:= pada_navamsa_disagreements () : i32 =
+    := marks : array i32 = arraym::init (dyn 108i32) pada_disagrees
+    marks |> arraym::fold (\ (n : i32) (x : i32) => n + x) 0i32
+
+:| hora_school =
+    | TraditionalLeoCancer
+    | UmaShambuParivritti
+
+:= hora_of (h : hora_school) (s : sidereal_longitude) : varga_rashi =
+    ?= h ?|
+    | TraditionalLeoCancer => varga_of Hora s
+    | UmaShambuParivritti =>
+        := l = wrap (sidereal_value s) 360.0
+        := r : i32 = conv (math::floor (l / 30.0))
+        := p : i32 = ? l - 30.0 * (conv r : f64) < 15.0 ?> 0i32 |: 1i32
+        := k = ? r % 2i32 = 0i32 ?> 2i32 * r + p |: 2i32 * r + 1i32 - p
+        varga_rashi { varga = Hora; rashi = rashi_wrapped (k % 12i32 + 1i32) }
+
+:= hora_at (h : hora_school) (degrees : f64) : i32 = rashi_number (rashi_in (hora_of h (sidereal_longitude degrees)))
+
+///> rust
+:# navamsa_starts_from_the_movable_sign_of_each_element =
+    in_varga Navamsa [ 0.0; 3.4; 30.0; 60.0; 90.0; 120.0; 359.9 ]
+    |> _assert_eq [ 1i32; 2i32; 10i32; 7i32; 4i32; 1i32; 12i32 ]
+
+///> rust
+:# hora_gives_leo_then_cancer_in_odd_signs_and_the_reverse_in_even_signs =
+    in_varga Hora [ 10.0; 20.0; 40.0; 50.0 ] |> _assert_eq [ 5i32; 4i32; 4i32; 5i32 ]
+
+///> rust
+:# drekkana_runs_through_the_sign_its_fifth_and_its_ninth =
+    in_varga Drekkana [ 5.0; 15.0; 25.0; 35.0 ] |> _assert_eq [ 1i32; 5i32; 9i32; 2i32 ]
+
+///> rust
+:# saptamsa_and_dasamsa_start_from_the_seventh_and_ninth_in_even_signs =
+    (in_varga Saptamsa [ 0.0; 30.0 ], in_varga Dasamsa [ 0.0; 30.0; 33.5 ])
+    |> _assert_eq ([ 1i32; 8i32 ], [ 1i32; 10i32; 11i32 ])
+
+///> rust
+:# dwadasamsa_starts_from_the_sign_itself =
+    in_varga Dwadasamsa [ 0.0; 2.5; 29.9; 30.0 ] |> _assert_eq [ 1i32; 2i32; 12i32; 2i32 ]
+
+///> rust
+:# the_first_of_movable_the_fifth_of_fixed_and_the_last_of_dual_signs_are_vargottama =
+    (
+        vargottama (sidereal_longitude 1.0),
+        vargottama (sidereal_longitude 31.0),
+        vargottama (sidereal_longitude 45.0),
+        vargottama (sidereal_longitude 89.0)
+    )
+    |> _assert_eq (!+, !-, !+, !+)
+
+///> rust
+:# a_bare_sign_number_is_not_a_varga_rashi fails "(varga_rashi : *)" =
+    rashi_in 3i32 |> ignore
+
+///> rust
+:# chaturthamsa_runs_through_the_sign_its_fourth_seventh_and_tenth =
+    in_varga Chaturthamsa [ 0.0; 8.0; 20.0; 25.0; 30.0 ] |> _assert_eq [ 1i32; 4i32; 7i32; 10i32; 2i32 ]
+
+///> rust
+:# shodasamsa_and_akshavedamsa_start_from_aries_leo_and_sagittarius_by_quality =
+    (in_varga Shodasamsa [ 0.0; 30.0; 60.0; 29.9 ], in_varga Akshavedamsa [ 0.0; 30.0; 60.0 ])
+    |> _assert_eq ([ 1i32; 5i32; 9i32; 4i32 ], [ 1i32; 5i32; 9i32 ])
+
+///> rust
+:# vimsamsa_starts_from_aries_sagittarius_and_leo_by_quality =
+    in_varga Vimsamsa [ 0.0; 30.0; 60.0 ] |> _assert_eq [ 1i32; 9i32; 5i32 ]
+
+///> rust
+:# chaturvimsamsa_starts_from_leo_in_odd_signs_and_cancer_in_even_signs =
+    in_varga Chaturvimsamsa [ 0.0; 30.0; 1.25 ] |> _assert_eq [ 5i32; 4i32; 6i32 ]
+
+///> rust
+:# bhamsa_starts_from_aries_cancer_libra_and_capricorn_by_element =
+    in_varga Bhamsa [ 0.0; 30.0; 60.0; 90.0 ] |> _assert_eq [ 1i32; 4i32; 7i32; 10i32 ]
+
+///> rust
+:# trimsamsa_gives_the_unequal_parts_of_mars_saturn_jupiter_mercury_and_venus =
+    (in_varga Trimsamsa [ 3.0; 7.0; 12.0; 20.0; 27.0 ], in_varga Trimsamsa [ 33.0; 37.0; 45.0; 52.0; 57.0 ])
+    |> _assert_eq ([ 1i32; 11i32; 9i32; 3i32; 7i32 ], [ 2i32; 6i32; 12i32; 10i32; 8i32 ])
+
+///> rust
+:# khavedamsa_starts_from_aries_in_odd_signs_and_libra_in_even_signs =
+    in_varga Khavedamsa [ 0.0; 30.0; 1.0 ] |> _assert_eq [ 1i32; 7i32; 2i32 ]
+
+///> rust
+:# shashtiamsa_counts_half_degrees_from_the_sign_itself =
+    in_varga Shashtiamsa [ 0.0; 0.6; 30.0; 29.9 ] |> _assert_eq [ 1i32; 2i32; 2i32; 12i32 ]
+
+///> rust
+:# a_moon_span_over_the_first_four_navamsas_gives_those_four_signs =
+    (span_of Navamsa 0.0 13.3, span_of Rashi 25.0 35.0) |> _assert_eq ([ 1i32; 2i32; 3i32; 4i32 ], [ 1i32; 2i32 ])
+
+///> rust
+:# a_span_across_the_end_of_pisces_wraps_into_aries =
+    span_of Navamsa 355.0 5.0 |> _assert_eq [ 1i32; 2i32; 11i32; 12i32 ]
+
+///> rust
+:# a_span_never_skips_a_half_degree_shashtiamsa =
+    (span_of Shashtiamsa 0.0 2.0 |> listm::length) |> _assert_eq 5i32
+
+///> rust
+:# a_bare_sign_list_is_not_a_varga_set fails "(varga_set : *)" =
+    span_signs [ 1i32 ] |> ignore
+
+///> rust
+:# each_of_the_108_padas_is_exactly_one_navamsa =
+    pada_navamsa_disagreements () |> _assert_eq 0i32
+
+///> rust
+:# an_instant_birth_in_pada_28_has_the_single_navamsa_cancer =
+    (pada_index_of 27i32 |> optionm::map (\ (p : pada_index) => span_numbers (span_navamsas (instant_span 2451545.0 p))))
+    |> _assert_eq (Some [ 4i32 ])
+
+///> rust
+:# uma_shambu_hora_counts_halves_through_the_zodiac_reversing_even_signs =
+    ([ 4.8; 19.8; 34.8; 49.8; 359.0 ] |> listm::map (hora_at UmaShambuParivritti))
+    |> _assert_eq [ 1i32; 2i32; 4i32; 3i32; 11i32 ]
+
+///> rust
+:# the_first_half_of_aries_is_leo_traditionally_and_aries_in_uma_shambu =
+    (hora_at TraditionalLeoCancer 4.8, hora_at UmaShambuParivritti 4.8) |> _assert_eq (5i32, 1i32)

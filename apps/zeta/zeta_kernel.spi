@@ -1,0 +1,33 @@
+///- --package .
+:# zeta_kernel static =
+    :< testing
+
+:< sm'_operators
+:< zeta
+
+:! !! sign_change_count = { from : f64; until : f64; changes : i32 }
+
+:~ ^ count_changes (t : f64) (stop : f64) (step : f64) (negative : bool) (acc : i32) : i32 =
+    ? t > stop
+    ?> acc
+    |:
+        := now = riemann_siegel_z t < 0.0
+        count_changes (t + step) stop step now (? now <> negative ?> acc + 1i32 |: acc)
+
+:= sign_changes_between (from : f64) (until : f64) (step : f64) : option sign_change_count =
+    ? from >= 100.0 && until > from && step > 0.0
+    ?>
+        := first = riemann_siegel_z from < 0.0
+        := changes = count_changes (from + step) (dyn until) step first 0i32
+        Some (sign_change_count { from = from; until = until; changes = changes })
+    |: None
+
+:= changes_of ((sign_change_count c) : sign_change_count) : i32 = c::changes
+
+///> rust
+:# between_100_and_200_z_changes_sign_50_times_like_the_zero_count =
+    (sign_changes_between 100.0 200.0 0.01 |> optionm::map changes_of) |> _assert_eq (Some 50i32)
+
+///> rust
+:# a_range_below_one_hundred_is_refused =
+    (sign_changes_between 10.0 20.0 0.01 |> optionm::map changes_of) |> _assert_eq None

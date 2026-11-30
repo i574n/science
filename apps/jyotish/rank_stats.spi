@@ -1,0 +1,142 @@
+///- --package .
+:# rank_stats static =
+    :< testing
+
+:< sm'_operators
+
+:~ ^ lower_bound (sorted : array f64) (v : f64) (lo : i32) (hi : i32) : i32 =
+    ? lo >= hi
+    ?> lo
+    |:
+        := m = (lo + hi) / 2i32
+        ? am'::index m sorted < v ?> lower_bound sorted v (m + 1i32) hi |: lower_bound sorted v lo m
+
+:~ ^ upper_bound (sorted : array f64) (v : f64) (lo : i32) (hi : i32) : i32 =
+    ? lo >= hi
+    ?> lo
+    |:
+        := m = (lo + hi) / 2i32
+        ? am'::index m sorted <= v ?> upper_bound sorted v (m + 1i32) hi |: upper_bound sorted v lo m
+
+:= rank_of (sorted : array f64) (n : i32) (v : f64) : f64 =
+    0.5 * (conv (lower_bound sorted v 0i32 n + upper_bound sorted v 0i32 n) : f64) + 0.5
+
+:= ranks (xs : array f64) : array f64 =
+    := sorted = xs |> am'::sort
+    xs |> arraym::map (rank_of sorted (am'::length xs))
+
+:= mean (xs : array f64) : f64 = (xs |> arraym::fold (+) 0.0) / (conv (am'::length xs : i32) : f64)
+
+:= pearson (a : array f64) (b : array f64) : f64 =
+    := ma = mean a
+    := mb = mean b
+    := n : i32 = am'::length a
+    := idx : array i32 = arraym::init (dyn n) (\ (i : i32) => i)
+    := cov = idx |> arraym::fold (\ (acc : f64) (i : i32) => acc + (am'::index i a - ma) * (am'::index i b - mb)) 0.0
+    := va = a |> arraym::fold (\ (acc : f64) (x : f64) => acc + (x - ma) * (x - ma)) 0.0
+    := vb = b |> arraym::fold (\ (acc : f64) (x : f64) => acc + (x - mb) * (x - mb)) 0.0
+    cov / sqrt (va * vb)
+
+:= spearman (a : array f64) (b : array f64) : f64 = pearson (ranks a) (ranks b)
+
+:= flip_count (ra : array f64) (rb : array f64) (half : f64) (acc : i32) (i : i32) : i32 =
+    ? (am'::index i ra <= half) <> (am'::index i rb <= half) ?> acc + 1i32 |: acc
+
+:= list_of (xs : array f64) : list f64 = xs |> arraym::fold (\ (acc : list f64) (x : f64) => x :: acc) [] |> listm::rev
+
+:~ ^ merge_count (xs : list f64) (nx : i32) (ys : list f64) (acc : list f64) (count : f64) : list f64 * f64 =
+    ?= xs ?|
+    | x :: xrest =>
+        ?= ys ?|
+        | y :: yrest =>
+            ? y < x
+            ?> merge_count xs nx yrest (y :: acc) (count + (conv nx : f64))
+            |: merge_count xrest (nx - 1i32) ys (x :: acc) count
+        | [] => merge_count xrest (nx - 1i32) [] (x :: acc) count
+    | [] =>
+        ?= ys ?|
+        | y :: yrest => merge_count [] 0i32 yrest (y :: acc) count
+        | [] => listm::rev acc, count
+
+:~ ^ split_at (xs : list f64) (k : i32) (front : list f64) : list f64 * list f64 =
+    ?= xs ?|
+    | x :: rest => ? k <= 0i32 ?> (listm::rev front, xs) |: split_at rest (k - 1i32) (x :: front)
+    | [] => listm::rev front, []
+
+:~ ^ sort_count (xs : list f64) (n : i32) : list f64 * f64 =
+    ? n <= 1i32
+    ?> xs, 0.0
+    |:
+        := half = n / 2i32
+        := left, right = split_at xs half []
+        := sl, cl = sort_count left half
+        := sr, cr = sort_count right (n - half)
+        := merged, cm = merge_count sl half sr [] 0.0
+        merged, cl + cr + cm
+
+:~ ^ tie_pairs (sorted : list f64) (prev : f64) (run : f64) (acc : f64) : f64 =
+    ?= sorted ?|
+    | x :: rest =>
+        := closed = acc + run * (run - 1.0) * 0.5
+        ? x = prev ?> tie_pairs rest x (run + 1.0) acc |: tie_pairs rest x 1.0 closed
+    | [] => acc + run * (run - 1.0) * 0.5
+
+:= ties_of (xs : array f64) : f64 =
+    ?= xs |> am'::sort |> list_of ?|
+    | x :: rest => tie_pairs rest x 1.0 0.0
+    | [] => 0.0
+
+:= kendall_tau_b (a : array f64) (b : array f64) : f64 =
+    := n : i32 = am'::length a
+    := ra = ranks a |> arraym::map (\ (r : f64) => 2.0 * r)
+    := rb = ranks b |> arraym::map (\ (r : f64) => 2.0 * r)
+    := base = 2.0 * (conv n : f64) + 2.0
+    := idx : array i32 = arraym::init (dyn n) (\ (i : i32) => i)
+    := keys = idx |> arraym::map (\ (i : i32) => am'::index i ra * base + am'::index i rb) |> am'::sort
+    := b_in_a_order = keys |> arraym::map (\ (k : f64) => k - math::floor (k / base) * base) |> list_of
+    := _, swaps = sort_count b_in_a_order n
+    := n0 = (conv n : f64) * ((conv n : f64) - 1.0) * 0.5
+    := n1 = ties_of ra
+    := n2 = ties_of rb
+    := n3 = ties_of keys
+    (n0 - n1 - n2 + n3 - 2.0 * swaps) / sqrt ((n0 - n1) * (n0 - n2))
+
+:= opposite_halves (a : array f64) (b : array f64) : f64 =
+    := ra = ranks a
+    := rb = ranks b
+    := n : i32 = am'::length a
+    := half = 0.5 * (conv n : f64)
+    := idx : array i32 = arraym::init (dyn n) (\ (i : i32) => i)
+    := flips = idx |> arraym::fold (flip_count ra rb half) 0i32
+    (conv flips : f64) / (conv n : f64)
+
+:= quintile (r : f64) (n : i32) : i32 =
+    := q : i32 = conv (math::floor (5.0 * (r - 0.5) / (conv n : f64)))
+    ? q > 4i32 ?> 4i32 |: q
+
+:= in_cell (ra : array f64) (rb : array f64) (n : i32) (qa : i32) (qb : i32) (acc : i32) (i : i32) : i32 =
+    ? quintile (am'::index i ra) n = qa && quintile (am'::index i rb) n = qb ?> acc + 1i32 |: acc
+
+:= cell_count (ra : array f64) (rb : array f64) (n : i32) (cell : i32) : i32 =
+    := qa = cell / 5i32
+    := idx : array i32 = arraym::init (dyn n) (\ (i : i32) => i)
+    idx |> arraym::fold (in_cell ra rb n qa (cell - qa * 5i32)) 0i32
+
+:= quintile_table (a : array f64) (b : array f64) : array i32 =
+    := ra = ranks a
+    := rb = ranks b
+    arraym::init (dyn 25i32) (cell_count ra rb (am'::length a))
+
+///> rust
+:# tied_values_share_the_average_of_their_ranks =
+    ;[ 10.0; 20.0; 20.0; 30.0 ] |> ranks |> list_of |> _assert_eq [ 1.0; 2.5; 2.5; 4.0 ]
+
+///> rust
+:# a_reversed_order_has_spearman_minus_one_and_one_swap_in_four_has_kendall_two_thirds =
+    (spearman ;[ 1.0; 2.0; 3.0 ] ;[ 3.0; 2.0; 1.0 ], kendall_tau_b ;[ 1.0; 2.0; 3.0; 4.0 ] ;[ 1.0; 3.0; 2.0; 4.0 ]) |> _assert_eq (0.0 - 1.0, 4.0 / 6.0)
+
+///> rust
+:# identical_orders_fill_only_the_quintile_diagonal =
+    := xs : array f64 = arraym::init (dyn 10i32) (\ (i : i32) => conv i : f64)
+    := cells = quintile_table xs xs
+    (am'::index 0i32 cells, am'::index 6i32 cells, am'::index 1i32 cells, opposite_halves xs xs) |> _assert_eq (2i32, 2i32, 0i32, 0.0)

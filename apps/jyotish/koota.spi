@@ -1,0 +1,558 @@
+///- --package .
+:# koota static =
+    :< testing
+
+:< sm'_operators
+:< spk_daf
+:< spk_file
+:< moon_span
+
+:| koota =
+    | Varna
+    | Vashya
+    | Tara
+    | Yoni
+    | GrahaMaitri
+    | Gana
+    | Bhakoot
+    | Nadi
+
+:| nadi =
+    | Adi
+    | Madhya
+    | Antya
+
+:! !! partners = { bride : pada_index; groom : pada_index }
+
+:! !! koota_points = { koota : koota; points : f64 }
+
+:= maximum_of (k : koota) : f64 =
+    ?= k ?|
+    | Varna => 1.0
+    | Vashya => 2.0
+    | Tara => 3.0
+    | Yoni => 4.0
+    | GrahaMaitri => 5.0
+    | Gana => 6.0
+    | Bhakoot => 7.0
+    | Nadi => 8.0
+
+:= moon_place_of (nakshatra : i32) (rashi : i32) : option pada_index =
+    := start = (conv nakshatra : f64) * 40.0 / 3.0
+    := finish = start + 40.0 / 3.0
+    := low = (conv (rashi - 1i32) : f64) * 30.0
+    := overlaps = start < low + 30.0 && finish > low
+    := in_range = nakshatra >= 0i32 && nakshatra <= 26i32 && rashi >= 1i32 && rashi <= 12i32
+    := first_pada = nakshatra * 4i32
+    := sign_start = (rashi - 1i32) * 9i32
+    := pada = ? first_pada >= sign_start ?> first_pada |: sign_start
+    ? in_range && overlaps ?> pada_index_of pada |: None
+
+:= moon_place_of_pada (pada : i32) : option pada_index = pada_index_of pada
+
+:= partners_of (bride : pada_index) (groom : pada_index) : partners = partners { bride = bride; groom = groom }
+
+:= points_of (k : koota) (p : f64) : option koota_points =
+    ? p >= 0.0 && p <= maximum_of k ?> Some (koota_points { koota = k; points = p }) |: None
+
+:= points_value ((koota_points k) : koota_points) : f64 = k::points
+
+:= pada_in (p : pada_index) : i32 = pada_number p
+
+:= nakshatra_in (m : pada_index) : i32 = pada_in m / 4i32
+
+:= rashi_in (m : pada_index) : i32 = pada_in m / 9i32 + 1i32
+
+:= bride_of ((partners p) : partners) : pada_index = p::bride
+
+:= groom_of ((partners p) : partners) : pada_index = p::groom
+
+:= nadi_of (nakshatra : i32) : nadi =
+    := r = nakshatra - (nakshatra / 6i32) * 6i32
+    ? r = 0i32 || r = 5i32 ?> Adi |: (? r = 1i32 || r = 4i32 ?> Madhya |: Antya)
+
+:= nadi_rank (n : nadi) : i32 =
+    ?= n ?|
+    | Adi => 0i32
+    | Madhya => 1i32
+    | Antya => 2i32
+
+:= varna_rank (rashi : i32) : i32 =
+    := r = rashi - ((rashi - 1i32) / 4i32) * 4i32
+    ? r = 4i32 ?> 3i32 |: (? r = 1i32 ?> 2i32 |: (? r = 2i32 ?> 1i32 |: 0i32))
+
+:= counted (from : i32) (to : i32) (modulus : i32) : i32 =
+    := d = to - from
+    := wrapped = d - ((d + modulus * 4i32) / modulus - 4i32) * modulus
+    wrapped + 1i32
+
+:= not_in (r : i32) : bool = ? r = 3i32 || r = 5i32 || r = 7i32 ?> !- |: !+
+
+:= tara_good (from : i32) (to : i32) : bool =
+    := n = counted from to 27i32
+    := r = n - (n / 9i32) * 9i32
+    not_in r
+
+:= bhakoot_dosha (a : i32) (b : i32) : bool =
+    := d = counted a b 12i32
+    := e = counted b a 12i32
+    := pair = \ (x : i32) (y : i32) => (d = x && e = y) || (d = y && e = x)
+    pair 2i32 12i32 || pair 5i32 9i32 || pair 6i32 8i32
+
+:= varna_points (p : partners) : f64 =
+    ? varna_rank (rashi_in (groom_of p)) >= varna_rank (rashi_in (bride_of p)) ?> 1.0 |: 0.0
+
+:= tara_points (p : partners) : f64 =
+    := b = nakshatra_in (bride_of p)
+    := g = nakshatra_in (groom_of p)
+    (? tara_good b g ?> 1.5 |: 0.0) + (? tara_good g b ?> 1.5 |: 0.0)
+
+:= bhakoot_points (p : partners) : f64 = ? bhakoot_dosha (rashi_in (bride_of p)) (rashi_in (groom_of p)) ?> 0.0 |: 7.0
+
+:= nadi_points (p : partners) : f64 =
+    ? nadi_rank (nadi_of (nakshatra_in (bride_of p))) = nadi_rank (nadi_of (nakshatra_in (groom_of p))) ?> 0.0 |: 8.0
+
+:! !! place_set = list pada_index
+
+:! !! guna_interval = { low : f64; high : f64 }
+
+:= place_at_longitude (l : f64) : option pada_index =
+    := wrapped = l - math::floor (l / 360.0) * 360.0
+    := pada = (conv (math::floor (wrapped * 108.0 / 360.0)) : i32)
+    moon_place_of_pada pada
+
+:= same_place (a : pada_index) (b : pada_index) : bool = pada_in a = pada_in b
+
+:= add_place (acc : list pada_index) (o : option pada_index) : list pada_index =
+    ?= o ?|
+    | Some m => ? acc |> listm::fold (\ (seen : bool) (x : pada_index) => seen || same_place x m) !- ?> acc |: m :: acc
+    | None => acc
+
+:= place_set_of (longitudes : list f64) : option place_set =
+    := places = longitudes |> listm::map place_at_longitude |> listm::fold add_place []
+    := count : i32 = listm::length places
+    ? count > 0i32 ?> Some (place_set places) |: None
+
+:= places_in ((place_set s) : place_set) : list pada_index = s
+
+:= rule_total (p : partners) : f64 = varna_points p + tara_points p + bhakoot_points p + nadi_points p
+
+:= widen_by (acc : f64 * f64) (v : f64) : f64 * f64 =
+    := lo, hi = acc
+    (? v < lo ?> v |: lo), (? v > hi ?> v |: hi)
+
+:= scored_interval (score : partners -> f64) (brides : place_set) (grooms : place_set) : guna_interval =
+    := with_groom = \ (b : pada_index) => places_in grooms |> listm::map (\ (g : pada_index) => score (partners_of b g))
+    := totals = places_in brides |> listm::map with_groom |> listm::concat
+    := lo, hi = totals |> listm::fold widen_by (1000.0, -1000.0)
+    guna_interval { low = lo; high = hi }
+
+:= rule_interval (brides : place_set) (grooms : place_set) : guna_interval = scored_interval rule_total brides grooms
+
+:= interval_low ((guna_interval g) : guna_interval) : f64 = g::low
+
+:= interval_high ((guna_interval g) : guna_interval) : f64 = g::high
+
+:= width_of (g : guna_interval) : f64 = interval_high g - interval_low g
+
+:= is_point (g : guna_interval) : bool = interval_low g = interval_high g
+
+:| school =
+    | Classical
+    | Simplified
+
+:| gana =
+    | Deva
+    | Manushya
+    | Rakshasa
+
+:~ ^ nth_int (xs : list i32) (k : i32) : i32 =
+    ?= xs ?|
+    | x :: rest => ? k <= 0i32 ?> x |: nth_int rest (k - 1i32)
+    | [] => -1i32
+
+:~ ^ nth_row (xs : list (list i32)) (k : i32) : list i32 =
+    ?= xs ?|
+    | x :: rest => ? k <= 0i32 ?> x |: nth_row rest (k - 1i32)
+    | [] => []
+
+:= yoni_of_nakshatra (nakshatra : i32) : i32 =
+    := first = [ 0i32; 1i32; 2i32; 3i32; 3i32; 4i32; 5i32; 2i32; 5i32 ]
+    := second = [ 6i32; 6i32; 7i32; 8i32; 9i32; 8i32; 9i32; 10i32; 10i32 ]
+    := third = [ 4i32; 11i32; 12i32; 11i32; 13i32; 0i32; 13i32; 7i32; 1i32 ]
+    nth_int (listm::append first (listm::append second third)) nakshatra
+
+:= classical_yoni () : list (list i32) =
+    [
+        [ 4i32; 2i32; 2i32; 3i32; 2i32; 2i32; 2i32; 1i32; 0i32; 1i32; 1i32; 3i32; 2i32; 1i32 ]
+        [ 2i32; 4i32; 3i32; 3i32; 2i32; 2i32; 2i32; 2i32; 3i32; 1i32; 2i32; 3i32; 2i32; 0i32 ]
+        [ 2i32; 3i32; 4i32; 2i32; 1i32; 2i32; 1i32; 3i32; 3i32; 1i32; 2i32; 0i32; 3i32; 1i32 ]
+        [ 3i32; 3i32; 2i32; 4i32; 2i32; 1i32; 1i32; 1i32; 1i32; 2i32; 2i32; 2i32; 0i32; 2i32 ]
+        [ 2i32; 2i32; 1i32; 2i32; 4i32; 2i32; 1i32; 2i32; 2i32; 1i32; 0i32; 2i32; 1i32; 1i32 ]
+        [ 2i32; 2i32; 2i32; 1i32; 2i32; 4i32; 0i32; 2i32; 2i32; 1i32; 3i32; 3i32; 2i32; 1i32 ]
+        [ 2i32; 2i32; 1i32; 1i32; 1i32; 0i32; 4i32; 2i32; 2i32; 2i32; 2i32; 2i32; 1i32; 2i32 ]
+        [ 1i32; 2i32; 3i32; 1i32; 2i32; 2i32; 2i32; 4i32; 3i32; 0i32; 3i32; 2i32; 2i32; 1i32 ]
+        [ 0i32; 3i32; 3i32; 1i32; 2i32; 2i32; 2i32; 3i32; 4i32; 1i32; 2i32; 2i32; 2i32; 1i32 ]
+        [ 1i32; 1i32; 1i32; 2i32; 1i32; 1i32; 2i32; 0i32; 1i32; 4i32; 1i32; 1i32; 2i32; 1i32 ]
+        [ 1i32; 2i32; 2i32; 2i32; 0i32; 3i32; 2i32; 3i32; 2i32; 1i32; 4i32; 2i32; 2i32; 1i32 ]
+        [ 3i32; 3i32; 0i32; 2i32; 2i32; 3i32; 2i32; 2i32; 2i32; 1i32; 2i32; 4i32; 3i32; 2i32 ]
+        [ 2i32; 2i32; 3i32; 0i32; 1i32; 2i32; 1i32; 2i32; 2i32; 2i32; 2i32; 3i32; 4i32; 2i32 ]
+        [ 1i32; 0i32; 1i32; 2i32; 1i32; 1i32; 2i32; 1i32; 1i32; 1i32; 1i32; 2i32; 2i32; 4i32 ]
+    ]
+
+:= classical_yoni_cell (a : i32) (b : i32) : i32 = nth_int (nth_row (classical_yoni ()) a) b
+
+:= yoni_points (s : school) (p : partners) : f64 =
+    := a = yoni_of_nakshatra (nakshatra_in (bride_of p))
+    := b = yoni_of_nakshatra (nakshatra_in (groom_of p))
+    := cell = classical_yoni_cell a b
+    ?= s ?|
+    | Classical => conv cell
+    | Simplified => ? a = b ?> 4.0 |: (? cell = 0i32 ?> 0.0 |: 2.0)
+
+:= gana_of (nakshatra : i32) : gana =
+    := first = [ 0i32; 1i32; 2i32; 1i32; 0i32; 1i32; 0i32; 0i32; 2i32 ]
+    := second = [ 2i32; 1i32; 1i32; 0i32; 2i32; 0i32; 2i32; 0i32; 2i32 ]
+    := third = [ 2i32; 1i32; 1i32; 0i32; 2i32; 2i32; 1i32; 1i32; 0i32 ]
+    := k = nth_int (listm::append first (listm::append second third)) nakshatra
+    ? k = 0i32 ?> Deva |: (? k = 1i32 ?> Manushya |: Rakshasa)
+
+:= gana_rank (g : gana) : i32 =
+    ?= g ?|
+    | Deva => 0i32
+    | Manushya => 1i32
+    | Rakshasa => 2i32
+
+:= gana_points (p : partners) : f64 =
+    := bride = gana_rank (gana_of (nakshatra_in (bride_of p)))
+    := groom = gana_rank (gana_of (nakshatra_in (groom_of p)))
+    conv (nth_int (nth_row [ [ 6i32; 6i32; 0i32 ]; [ 5i32; 6i32; 0i32 ]; [ 1i32; 0i32; 6i32 ] ] bride) groom)
+
+:~ ^ nth_float (xs : list f64) (k : i32) : f64 =
+    ?= xs ?|
+    | x :: rest => ? k <= 0i32 ?> x |: nth_float rest (k - 1i32)
+    | [] => -1.0
+
+:~ ^ nth_float_row (xs : list (list f64)) (k : i32) : list f64 =
+    ?= xs ?|
+    | x :: rest => ? k <= 0i32 ?> x |: nth_float_row rest (k - 1i32)
+    | [] => []
+
+:= lord_of_rashi (rashi : i32) : i32 =
+    nth_int [ 2i32; 5i32; 3i32; 1i32; 0i32; 3i32; 5i32; 2i32; 4i32; 6i32; 6i32; 4i32 ] (rashi - 1i32)
+
+:= maitri_table () : list (list f64) =
+    [
+        [ 5.0; 5.0; 5.0; 4.0; 5.0; 0.0; 0.0 ]
+        [ 5.0; 5.0; 4.0; 1.0; 4.0; 0.5; 0.5 ]
+        [ 5.0; 4.0; 5.0; 0.5; 5.0; 3.0; 0.5 ]
+        [ 4.0; 1.0; 0.5; 5.0; 0.5; 5.0; 4.0 ]
+        [ 5.0; 4.0; 5.0; 0.5; 5.0; 0.5; 3.0 ]
+        [ 0.0; 0.5; 3.0; 5.0; 0.5; 5.0; 5.0 ]
+        [ 0.0; 0.5; 0.5; 4.0; 3.0; 5.0; 5.0 ]
+    ]
+
+:= maitri_points (p : partners) : f64 =
+    := a = lord_of_rashi (rashi_in (bride_of p))
+    := b = lord_of_rashi (rashi_in (groom_of p))
+    nth_float (nth_float_row (maitri_table ()) a) b
+
+:= pyjhora_raasi_row (rashi : i32) : list i32 =
+    nth_row
+        [
+            [ 7i32; 0i32; 7i32; 7i32; 0i32; 0i32; 7i32; 0i32; 0i32; 7i32; 7i32; 0i32 ]
+            [ 0i32; 7i32; 0i32; 7i32; 7i32; 0i32; 0i32; 7i32; 0i32; 0i32; 7i32; 7i32 ]
+            [ 7i32; 0i32; 7i32; 0i32; 7i32; 7i32; 0i32; 0i32; 7i32; 0i32; 0i32; 7i32 ]
+            [ 7i32; 7i32; 0i32; 7i32; 0i32; 7i32; 7i32; 0i32; 0i32; 7i32; 0i32; 0i32 ]
+            [ 0i32; 7i32; 7i32; 0i32; 7i32; 0i32; 7i32; 7i32; 0i32; 0i32; 7i32; 0i32 ]
+            [ 0i32; 0i32; 7i32; 7i32; 0i32; 7i32; 0i32; 7i32; 7i32; 0i32; 0i32; 7i32 ]
+            [ 7i32; 0i32; 0i32; 7i32; 7i32; 0i32; 7i32; 0i32; 7i32; 7i32; 0i32; 0i32 ]
+            [ 0i32; 7i32; 0i32; 0i32; 7i32; 7i32; 0i32; 7i32; 0i32; 7i32; 7i32; 0i32 ]
+            [ 0i32; 0i32; 7i32; 0i32; 0i32; 7i32; 7i32; 0i32; 7i32; 0i32; 7i32; 7i32 ]
+            [ 7i32; 0i32; 0i32; 7i32; 0i32; 0i32; 7i32; 7i32; 0i32; 7i32; 0i32; 7i32 ]
+            [ 7i32; 7i32; 0i32; 7i32; 7i32; 0i32; 0i32; 7i32; 7i32; 0i32; 7i32; 0i32 ]
+            [ 0i32; 7i32; 7i32; 0i32; 0i32; 7i32; 0i32; 0i32; 7i32; 7i32; 0i32; 7i32 ]
+        ]
+        (rashi - 1i32)
+
+:= rashis () : list i32 = [ 1i32; 2i32; 3i32; 4i32; 5i32; 6i32; 7i32; 8i32; 9i32; 10i32; 11i32; 12i32 ]
+
+:= row_disagreements (a : i32) : i32 =
+    := row = pyjhora_raasi_row a
+    := cell = \ (b : i32) => ? bhakoot_dosha a b ?> 0i32 |: 7i32
+    rashis () |> listm::fold (\ (n : i32) (b : i32) => ? cell b = nth_int row (b - 1i32) ?> n |: n + 1i32) 0i32
+
+:= pyjhora_bhakoot (p : partners) : f64 =
+    conv (nth_int (pyjhora_raasi_row (rashi_in (bride_of p))) (rashi_in (groom_of p) - 1i32))
+
+:= bhakoot_by (s : school) (p : partners) : f64 =
+    ?= s ?|
+    | Classical => pyjhora_bhakoot p
+    | Simplified => bhakoot_points p
+
+:= kalagana_vashya_rank (rashi : i32) : i32 =
+    nth_int [ 0i32; 0i32; 1i32; 2i32; 0i32; 1i32; 1i32; 3i32; 0i32; 0i32; 1i32; 2i32 ] (rashi - 1i32)
+
+:= simplified_vashya (p : partners) : f64 =
+    := a = kalagana_vashya_rank (rashi_in (bride_of p))
+    := b = kalagana_vashya_rank (rashi_in (groom_of p))
+    ? a = b ?> 2.0 |: (? a = 3i32 || b = 3i32 ?> 0.0 |: 1.0)
+
+:= rule_kootas (p : partners) : list (option koota_points) =
+    [
+        points_of Varna (varna_points p)
+        points_of Tara (tara_points p)
+        points_of Bhakoot (bhakoot_points p)
+        points_of Nadi (nadi_points p)
+    ]
+
+:= place (nakshatra : i32) (rashi : i32) : pada_index =
+    ?= moon_place_of nakshatra rashi ?|
+    | Some m => m
+    | None => failwith "a test place lies inside its rashi"
+
+///> rust
+:# the_eight_kootas_sum_to_thirty_six =
+    [ Varna; Vashya; Tara; Yoni; GrahaMaitri; Gana; Bhakoot; Nadi ]
+    |> listm::fold (\ (s : f64) (k : koota) => s + maximum_of k) 0.0
+    |> _assert_eq 36.0
+
+///> rust
+:# a_nakshatra_outside_its_rashi_is_not_a_moon_place =
+    (moon_place_of 0i32 1i32 |> optionm::map nakshatra_in, moon_place_of 0i32 2i32 |> optionm::map nakshatra_in)
+    |> _assert_eq (Some 0i32, None)
+
+///> rust
+:# nadi_runs_adi_madhya_antya_antya_madhya_adi =
+    ([ 0i32; 1i32; 2i32; 3i32; 4i32; 5i32; 6i32; 26i32 ] |> listm::map (\ (n : i32) => nadi_rank (nadi_of n)))
+    |> _assert_eq [ 0i32; 1i32; 2i32; 2i32; 1i32; 0i32; 0i32; 2i32 ]
+
+///> rust
+:# the_same_nadi_scores_zero_and_different_nadis_score_eight =
+    := same = nadi_points (partners_of (place 0i32 1i32) (place 5i32 3i32))
+    := different = nadi_points (partners_of (place 0i32 1i32) (place 1i32 1i32))
+    (same, different)
+    |> _assert_eq (0.0, 8.0)
+
+///> rust
+:# bhakoot_dosha_is_two_twelve_five_nine_and_six_eight =
+    := doshas = bhakoot_dosha 1i32 2i32, bhakoot_dosha 1i32 5i32, bhakoot_dosha 1i32 6i32
+    (doshas, bhakoot_dosha 1i32 7i32, bhakoot_dosha 1i32 1i32)
+    |> _assert_eq ((!+, !+, !+), !-, !-)
+
+///> rust
+:# tara_counts_from_each_partner_and_avoids_the_third_fifth_and_seventh =
+    (tara_good 0i32 2i32, tara_good 0i32 4i32, tara_good 0i32 6i32, tara_good 0i32 1i32, tara_good 0i32 0i32)
+    |> _assert_eq (!-, !-, !-, !+, !+)
+
+///> rust
+:# a_brahmin_bride_with_a_shudra_groom_loses_the_varna_point =
+    := brahmin = place 7i32 4i32
+    := shudra = place 4i32 3i32
+    (varna_points (partners_of brahmin shudra), varna_points (partners_of shudra brahmin))
+    |> _assert_eq (0.0, 1.0)
+
+///> rust
+:# more_points_than_a_koota_holds_is_refused =
+    (points_of Nadi 9.0 |> optionm::map points_value, points_of Nadi 8.0 |> optionm::map points_value)
+    |> _assert_eq (None, Some 8.0)
+
+///> rust
+:# a_bare_number_is_not_koota_points fails "(koota_points : *)" =
+    points_value 8.0 |> ignore
+
+:= rule_interval_of (brides : list f64) (grooms : list f64) : option guna_interval =
+    place_set_of brides |> optionm::bind (\ (b : place_set) => place_set_of grooms |> optionm::map (rule_interval b))
+
+///> rust
+:# a_bride_moon_crossing_from_ashwini_into_bharani_widens_the_score_by_the_nadi_eight =
+    := width = rule_interval_of [ 12.0; 14.0 ] [ 70.0 ] |> optionm::map width_of
+    := count = place_set_of [ 12.0; 14.0 ] |> optionm::map (\ (s : place_set) => listm::length (places_in s))
+    (width |> optionm::map (\ (w : f64) => w >= 8.0), count) |> _assert_eq (Some !+, Some 2i32)
+
+///> rust
+:# one_place_each_gives_a_point_interval =
+    (rule_interval_of [ 12.0; 12.5 ] [ 70.0 ] |> optionm::map is_point)
+    |> _assert_eq (Some !+)
+
+///> rust
+:# no_longitudes_is_not_a_place_set =
+    := none : list f64 = []
+    := count : option i32 = place_set_of none |> optionm::map (\ (s : place_set) => listm::length (places_in s))
+    count |> _assert_eq None
+
+:= animals () : list i32 =
+    dyn [ 0i32; 1i32; 2i32; 3i32; 4i32; 5i32; 6i32; 7i32; 8i32; 9i32; 10i32; 11i32; 12i32; 13i32 ]
+
+:= row_symmetric (a : i32) : bool =
+    animals () |> listm::fold (\ (ok : bool) (b : i32) => ok && classical_yoni_cell a b = classical_yoni_cell b a) !+
+
+:= enemies_in_row (a : i32) : i32 =
+    animals () |> listm::fold (\ (n : i32) (b : i32) => ? classical_yoni_cell a b = 0i32 ?> n + 1i32 |: n) 0i32
+
+:= symmetric_and_one_enemy_per_row () : bool =
+    animals () |> listm::fold (\ (ok : bool) (a : i32) => ok && row_symmetric a && enemies_in_row a = 1i32) !+
+
+///> rust
+:# the_classical_yoni_matrix_is_symmetric_with_exactly_one_sworn_enemy_per_animal =
+    symmetric_and_one_enemy_per_row () |> _assert_eq !+
+
+///> rust
+:# horse_and_buffalo_are_sworn_enemies_in_both_schools_and_a_neutral_pair_differs =
+    := horse_buffalo = partners_of (place 0i32 1i32) (place 14i32 7i32)
+    := horse_elephant = partners_of (place 0i32 1i32) (place 1i32 1i32)
+    := enemies = yoni_points Classical horse_buffalo, yoni_points Simplified horse_buffalo
+    := neutral = yoni_points Classical horse_elephant, yoni_points Simplified horse_elephant
+    (enemies, neutral) |> _assert_eq ((0.0, 0.0), (2.0, 2.0))
+
+///> rust
+:# a_manushya_bride_with_a_deva_groom_scores_five_and_the_reverse_six =
+    := manushya = place 1i32 1i32
+    := deva = place 0i32 1i32
+    (gana_points (partners_of manushya deva), gana_points (partners_of deva manushya)) |> _assert_eq (5.0, 6.0)
+
+///> rust
+:# the_bhakoot_rule_matches_pyjhora_on_143_of_144_cells_and_pyjhora_breaks_symmetry_at_aquarius_cancer =
+    := disagreements = rashis () |> listm::fold (\ (n : i32) (a : i32) => n + row_disagreements a) 0i32
+    := aquarius_row = nth_int (pyjhora_raasi_row 11i32) 3i32
+    := cancer_row = nth_int (pyjhora_raasi_row 4i32) 10i32
+    (disagreements, aquarius_row, cancer_row) |> _assert_eq (1i32, 7i32, 0i32)
+
+///> rust
+:# graha_maitri_follows_the_rashi_lords =
+    := aries_leo = maitri_points (partners_of (place 0i32 1i32) (place 9i32 5i32))
+    := taurus_leo = maitri_points (partners_of (place 2i32 2i32) (place 9i32 5i32))
+    (aries_leo, taurus_leo) |> _assert_eq (5.0, 0.0)
+
+///> rust
+:# the_last_pada_is_revati_in_pisces_and_there_is_no_pada_108 =
+    := last = moon_place_of_pada 107i32 |> optionm::map (\ (m : pada_index) => nakshatra_in m, rashi_in m)
+    (last, moon_place_of_pada 108i32 |> optionm::map pada_in) |> _assert_eq (Some (26i32, 12i32), None)
+
+///> rust
+:# mrigashira_in_gemini_starts_at_its_third_pada =
+    (moon_place_of 4i32 3i32 |> optionm::map pada_in) |> _assert_eq (Some 18i32)
+
+///> rust
+:# simplified_vashya_gives_two_for_one_group_zero_with_a_scorpio_keeta_and_one_otherwise =
+    := aries = place 0i32 1i32
+    := leo = place 9i32 5i32
+    := scorpio = place 16i32 8i32
+    := gemini = place 5i32 3i32
+    := same = simplified_vashya (partners_of aries leo)
+    (same, simplified_vashya (partners_of aries scorpio), simplified_vashya (partners_of aries gemini))
+    |> _assert_eq (2.0, 0.0, 1.0)
+
+:= pyjhora_tara_half (from : i32) (to : i32) : f64 =
+    := d = to - from
+    := count = ? d <= 0i32 ?> d + 27i32 |: d
+    := r = count - (count / 9i32) * 9i32
+    ? r = 3i32 || r = 5i32 || r = 7i32 ?> 1.5 |: 0.0
+
+:= tara_by (s : school) (p : partners) : f64 =
+    := b = nakshatra_in (bride_of p)
+    := g = nakshatra_in (groom_of p)
+    ?= s ?|
+    | Classical => pyjhora_tara_half b g + pyjhora_tara_half g b
+    | Simplified => tara_points p
+
+:= sign_vashya_group (rashi : i32) : i32 =
+    nth_int [ 0i32; 0i32; 1i32; 2i32; 3i32; 1i32; 1i32; 4i32; 1i32; 0i32; 1i32; 2i32 ] (rashi - 1i32)
+
+:= vashya_group_of (p : pada_index) : i32 =
+    := rashi = rashi_in p
+    := second_half = pada_number p - (pada_number p / 4i32) * 4i32 >= 2i32
+    ? rashi = 9i32 ?> (? second_half ?> 0i32 |: 1i32)
+    |: (? rashi = 10i32 ?> (? second_half ?> 2i32 |: 0i32) |: sign_vashya_group rashi)
+
+:= saravali_vashya () : list (list f64) =
+    [
+        [ 2.0; 0.5; 1.0; 0.0; 2.0 ]
+        [ 0.5; 2.0; 0.0; 0.0; 0.0 ]
+        [ 1.0; 0.0; 2.0; 2.0; 2.0 ]
+        [ 0.0; 0.0; 2.0; 2.0; 0.0 ]
+        [ 1.0; 0.0; 1.0; 0.0; 2.0 ]
+    ]
+
+:= classical_vashya (p : partners) : f64 =
+    nth_float (nth_float_row (saravali_vashya ()) (vashya_group_of (bride_of p))) (vashya_group_of (groom_of p))
+
+:= vashya_by (s : school) (p : partners) : f64 =
+    ?= s ?|
+    | Classical => classical_vashya p
+    | Simplified => simplified_vashya p
+
+:= pyjhora_varna_rank (rashi : i32) : i32 =
+    := r = rashi - ((rashi - 1i32) / 4i32) * 4i32
+    ? r = 4i32 ?> 3i32 |: (? r = 1i32 ?> 2i32 |: (? r = 3i32 ?> 1i32 |: 0i32))
+
+:= varna_by (s : school) (p : partners) : f64 =
+    ?= s ?|
+    | Classical =>
+        ? pyjhora_varna_rank (rashi_in (groom_of p)) >= pyjhora_varna_rank (rashi_in (bride_of p)) ?> 1.0 |: 0.0
+    | Simplified => varna_points p
+
+:= school_total (s : school) (p : partners) : f64 =
+    := rules = varna_by s p + tara_by s p + bhakoot_by s p + nadi_points p
+    rules + yoni_points s p + gana_points p + maitri_points p + vashya_by s p
+
+:= school_interval (s : school) (brides : place_set) (grooms : place_set) : guna_interval =
+    scored_interval (school_total s) brides grooms
+
+///> rust
+:# a_full_school_total_stays_between_zero_and_thirty_six_in_both_schools =
+    := horse_elephant = partners_of (place 0i32 1i32) (place 1i32 1i32)
+    := classical = school_total Classical horse_elephant
+    := simplified = school_total Simplified horse_elephant
+    (classical >= 0.0 && classical <= 36.0, simplified >= 0.0 && simplified <= 36.0) |> _assert_eq (!+, !+)
+
+:= prepend_pada (k : i32) (acc : list pada_index) : list pada_index =
+    ?= pada_index_of k ?|
+    | Some p => p :: acc
+    | None => acc
+
+:~ ^ padas_from (k : i32) (acc : list pada_index) : list pada_index =
+    ? k < 0i32 ?> acc |: padas_from (k - 1i32) (prepend_pada k acc)
+
+:= whole_year_places () : place_set = place_set (padas_from 107i32 [])
+
+:= year_only_interval (s : school) : guna_interval = school_interval s (whole_year_places ()) (whole_year_places ())
+
+///> rust
+:# a_year_only_birth_covers_all_108_padas_and_its_interval_holds_every_day_level_score =
+    := whole = year_only_interval Classical
+    := count : i32 = listm::length (places_in (whole_year_places ()))
+    := classical_day = school_total Classical (partners_of (place 0i32 1i32) (place 5i32 3i32))
+    (count, interval_low whole <= classical_day && classical_day <= interval_high whole, width_of whole > 20.0)
+    |> _assert_eq (108i32, !+, !+)
+
+///> rust
+:# pyjhora_oracle_row_one_ashwini_pada_one_with_itself_totals_twenty_five_in_the_classical_school =
+    := ashwini = place 0i32 1i32
+    := p = partners_of ashwini ashwini
+    (tara_by Classical p, tara_by Simplified p, school_total Classical p) |> _assert_eq (0.0, 3.0, 25.0)
+
+///> rust
+:# classical_vashya_reads_bride_row_groom_column_and_splits_sagittarius_by_pada_within_each_nakshatra =
+    := aries = place 0i32 1i32
+    := anuradha = place 16i32 8i32
+    := groom_chatushpada = classical_vashya (partners_of anuradha aries)
+    := groom_keeta = classical_vashya (partners_of aries anuradha)
+    := mula_first = moon_place_of_pada 72i32 |> optionm::map vashya_group_of
+    := mula_third = moon_place_of_pada 74i32 |> optionm::map vashya_group_of
+    (groom_chatushpada, groom_keeta, mula_first, mula_third) |> _assert_eq (1.0, 2.0, Some 1i32, Some 0i32)
+
+:= classical_kootas () : list (partners -> f64) =
+    [
+        varna_by Classical
+        vashya_by Classical
+        tara_by Classical
+        yoni_points Classical
+        maitri_points
+        gana_points
+        bhakoot_by Classical
+        nadi_points
+    ]
+
+:= koota_intervals (brides : place_set) (grooms : place_set) : list guna_interval =
+    classical_kootas () |> listm::map (\ (score : partners -> f64) => scored_interval score brides grooms)

@@ -1,0 +1,52 @@
+///- --package .
+:# zeta_bridge static =
+    :< testing
+
+:< math
+:< zeta
+
+:~ ^ zeros_scan (t : f64) (stop : f64) (z_prev : f64) (acc : list f64) : list f64 =
+    ? t >= stop
+    ?> listm::rev acc
+    |:
+        := z = hardy_z_signed t
+        := found = ? z_prev * z < 0.0 ?> bisect_em (t - 0.05) t z_prev 60i32 :: acc |: acc
+        zeros_scan (t + 0.05) stop z found
+
+:= zeros_below (stop : f64) : list f64 = zeros_scan 10.05 stop (hardy_z_signed 10.0) []
+
+:~ ^ psi_from (n : u64) (last : u64) (acc : f64) : f64 =
+    ? n > last ?> acc |: psi_from (n + 1u64) last (acc + zeta_mangoldt_runtime::mangoldt_runtime n)
+
+:= chebyshev_psi (x : f64) : f64 = psi_from 2u64 (conv x) 0.0
+
+:= zero_pair_term (x : f64) (gamma : f64) : f64 =
+    := l = log x
+    sqrt x * (0.5 * cos (gamma * l) + gamma * sin (gamma * l)) / (0.25 + gamma * gamma)
+
+:= explicit_psi (zeros : list f64) (x : f64) : f64 =
+    := pairs = zeros |> listm::fold (\ acc gamma => acc + zero_pair_term x gamma) 0.0
+    x - log (2.0 * pi) - 0.5 * log (1.0 - 1.0 / (x * x)) - 2.0 * pairs
+
+///> rust
+:# the_hardy_scan_finds_the_twenty_nine_zeros_below_one_hundred =
+    := zeros = zeros_below 100.0
+    (listm::length zeros : i32) |> _assert_eq 29i32
+    listm'::try_item_ 0i32 zeros |> optionm'::default_value 0.0 |> _assert_approx_eq (Some 0.000001) 14.134725141734694
+
+///> rust
+:# chebyshev_psi_sums_the_certified_von_mangoldt_values =
+    chebyshev_psi 100.5 |> _assert_approx_eq (Some 0.000001) 94.045311
+
+///> rust
+:# the_explicit_formula_over_our_zeros_recovers_psi_within_the_truncation_error =
+    := zeros = zeros_below 100.0
+    [ 10.5; 20.5; 30.5; 50.5 ]
+    |> listm::fold (\ ok x => ok && abs (explicit_psi zeros x - chebyshev_psi x) < 0.3) !+
+    |> _assert_eq !+
+
+:= zeros_between (lo : f64) (hi : f64) : i32 = sign_changes lo hi 0.02 (hardy_z_signed lo) 0i32
+
+///> rust
+:# our_scan_counts_the_zeros_in_the_two_thirds_papers_windows =
+    (zeros_between 600.0 1200.0, zeros_between 2000.0 4000.0) |> _assert_eq (472i32, 1957i32)

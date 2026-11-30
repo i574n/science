@@ -1,0 +1,840 @@
+///- --package .
+:# dragon_geodesic static =
+    :< testing
+
+:< math
+:< measure
+:< dragon
+
+:= axis_a () : f64 = 6378137f64
+
+:= flat () : f64 = wgs84_flattening ()
+
+:= flat1 () : f64 = 1f64 - flat ()
+
+:= ecc2 () : f64 = flat () * (2f64 - flat ())
+
+:= ecc2_prime () : f64 = ecc2 () / (flat1 () * flat1 ())
+
+:= third_flat () : f64 = flat () / (2f64 - flat ())
+
+:= axis_b () : f64 = axis_a () * flat1 ()
+
+:== ellipsoid_shape = { axis : f64; flattening : f64 }
+
+:= wgs84_ellipsoid () : ellipsoid_shape = { axis = axis_a (); flattening = flat () }
+
+:= karney_n001 () : ellipsoid_shape = { axis = 1f64; flattening = 2f64 * 0.01f64 / (1f64 + 0.01f64) }
+
+:! paper_n001 = ()
+
+:! ellipsoid datum = ellipsoid_shape
+
+:= shape_of \* datum. ((ellipsoid s) : ellipsoid datum) : ellipsoid_shape = s
+
+:= wgs84_datum_ellipsoid () : ellipsoid wgs84 = ellipsoid (wgs84_ellipsoid ())
+
+:= paper_ellipsoid () : ellipsoid paper_n001 = ellipsoid (karney_n001 ())
+
+:= flat_of (ell : ellipsoid_shape) : f64 = ell::flattening
+
+:= axis_of (ell : ellipsoid_shape) : f64 = ell::axis
+
+:= flat1_of (ell : ellipsoid_shape) : f64 = 1f64 - ell::flattening
+
+:= ecc2_of (ell : ellipsoid_shape) : f64 = ell::flattening * (2f64 - ell::flattening)
+
+:= ecc2_prime_of (ell : ellipsoid_shape) : f64 = ecc2_of ell / (flat1_of ell * flat1_of ell)
+
+:= third_flat_of (ell : ellipsoid_shape) : f64 = ell::flattening / (2f64 - ell::flattening)
+
+:= axis_b_of (ell : ellipsoid_shape) : f64 = ell::axis * flat1_of ell
+
+:= tiny () : f64 = 2f64 ** -511f64
+
+:= tol0 () : f64 = 2f64 ** -52f64
+
+:= tol1 () : f64 = 200f64 * tol0 ()
+
+:= tol2 () : f64 = sqrt (tol0 ())
+
+:= tolb () : f64 = tol0 () * tol2 ()
+
+:= xthresh () : f64 = 1000f64 * tol2 ()
+
+:= etol2_of (ell : ellipsoid_shape) : f64 =
+    := f = ell::flattening
+    0.1f64 * tol2 () / sqrt (max 0.001f64 (abs f) * min 1f64 (1f64 - f / 2f64) / 2f64)
+
+:= etol2 () : f64 = etol2_of (wgs84_ellipsoid ())
+
+:= degree () : f64 = pi / 180f64
+
+:= per_radian () : f64 = 180f64 / pi
+
+:= newton_limit () : i32 = 20i32
+
+:= search_limit () : i32 = 83i32
+
+:= normalized2 (x : f64) (y : f64) : f64 * f64 =
+    := r = hypot x y
+    x / r, y / r
+
+:= sign_of (x : f64) : f64 = copysign 1f64 x
+
+:= remainder360 (x : f64) : f64 = remainder_nearest x 360f64
+
+:= ang_round (x : f64) : f64 =
+    := z = 0.0625f64
+    := y = abs x
+    := w = z - y
+    copysign (? w > 0f64 ?> z - w |: y) x
+
+:= ang_diff (x : f64) (y : f64) : f64 * f64 =
+    := d0, t0 = two_sum (remainder360 (0f64 - x)) (remainder360 y)
+    := d, t = two_sum (remainder360 d0) t0
+    ? d = 0f64 || abs d = 180f64 ?> (copysign d (? t = 0f64 ?> y - x |: 0f64 - t), t) |: (d, t)
+
+:= quarter_turn (k : f64) (s : f64) (c : f64) : f64 * f64 =
+    ? k = 1f64 ?> (c, 0f64 - s) |: (? k = 2f64 ?> (0f64 - s, 0f64 - c) |: (? k = 3f64 ?> (0f64 - c, s) |: (s, c)))
+
+:= sincosd (x : f64) : f64 * f64 =
+    := ax = abs x
+    := q = round_half_even (ax / 90f64)
+    := r = (ax - 90f64 * q) * degree ()
+    := s, c = quarter_turn (q - 4f64 * floor (q / 4f64)) (sin r) (cos r)
+    copysign s x, c + 0f64
+
+:= atan2d (y : f64) (x : f64) : f64 =
+    := swapped = abs y > abs x
+    := yy = ? swapped ?> x |: y
+    := xx = ? swapped ?> y |: x
+    := ang = atan2 yy (abs xx) * per_radian ()
+    := half_turn = ? yy >= 0f64 ?> 180f64 |: -180f64
+    ? swapped ?> (? xx < 0f64 ?> -90f64 + ang |: 90f64 - ang) |: (? xx < 0f64 ?> half_turn - ang |: ang)
+
+
+:= a1m1 (eps : f64) : f64 =
+    := x = eps * eps
+    := t = x * (x * (x + 4f64) + 64f64) / 256f64
+    (t + eps) / (1f64 - eps)
+
+:= c1_series (eps : f64) : list f64 =
+    := x = eps * eps
+    := e2 = eps * eps
+    := e3 = e2 * eps
+    [
+        e3 * e3 * -7f64 / 2048f64
+        e3 * e2 * -7f64 / 1280f64
+        e2 * e2 * (3f64 * x - 5f64) / 512f64
+        e3 * (9f64 * x - 16f64) / 768f64
+        e2 * ((-9f64 * x + 64f64) * x - 128f64) / 2048f64
+        eps * ((0f64 - x + 6f64) * x - 16f64) / 32f64
+    ]
+
+:= a2m1 (eps : f64) : f64 =
+    := x = eps * eps
+    := t = x * (x * (-11f64 * x - 28f64) - 192f64) / 256f64
+    (t - eps) / (1f64 + eps)
+
+:= c2_series (eps : f64) : list f64 =
+    := x = eps * eps
+    := e2 = eps * eps
+    := e3 = e2 * eps
+    [
+        e3 * e3 * 77f64 / 2048f64
+        e3 * e2 * 63f64 / 1280f64
+        e2 * e2 * (7f64 * x + 35f64) / 512f64
+        e3 * (15f64 * x + 80f64) / 768f64
+        e2 * ((35f64 * x + 64f64) * x + 384f64) / 2048f64
+        eps * ((x + 2f64) * x + 16f64) / 32f64
+    ]
+
+:= a3_on (n : f64) (eps : f64) : f64 =
+    := x0 = -3f64 / 128f64
+    := x1 = (-2f64 * n - 3f64) / 64f64
+    := x2 = ((0f64 - n - 3f64) * n - 1f64) / 16f64
+    := x3 = ((3f64 * n - 1f64) * n - 2f64) / 8f64
+    := x4 = (n - 1f64) / 2f64
+    ((((x0 * eps + x1) * eps + x2) * eps + x3) * eps + x4) * eps + 1f64
+
+:= c3_series_on (n : f64) (eps : f64) : list f64 =
+    := k0 = 3f64 / 128f64
+    := k1 = (2f64 * n + 5f64) / 128f64
+    := k2 = ((3f64 - n) * n + 3f64) / 64f64
+    := k3 = (1f64 - n * n) / 8f64
+    := k4 = (1f64 - n) / 4f64
+    := k5 = 5f64 / 256f64
+    := k6 = (n + 3f64) / 128f64
+    := k7 = ((-3f64 * n - 2f64) * n + 3f64) / 64f64
+    := k8 = ((n - 3f64) * n + 2f64) / 32f64
+    := k9 = 7f64 / 512f64
+    := k10 = (-10f64 * n + 9f64) / 384f64
+    := k11 = ((5f64 * n - 9f64) * n + 5f64) / 192f64
+    := k12 = 7f64 / 512f64
+    := k13 = (-14f64 * n + 7f64) / 512f64
+    := k14 = 21f64 / 2560f64
+    := e2 = eps * eps
+    := e3 = e2 * eps
+    [
+        e3 * e2 * k14
+        e2 * e2 * (k12 * eps + k13)
+        e3 * ((k9 * eps + k10) * eps + k11)
+        e2 * (((k5 * eps + k6) * eps + k7) * eps + k8)
+        eps * ((((k0 * eps + k1) * eps + k2) * eps + k3) * eps + k4)
+    ]
+
+:= a3 (eps : f64) : f64 = a3_on (third_flat ()) eps
+
+:= c3_series (eps : f64) : list f64 = c3_series_on (third_flat ()) eps
+
+:= lengths (eps : f64) (sig12 : f64) (ssig1 : f64) (csig1 : f64) (dn1 : f64) (ssig2 : f64) (csig2 : f64) (dn2 : f64)
+    : f64 * f64
+    =
+    := c1 = c1_series eps
+    := c2 = c2_series eps
+    := a1 = a1m1 eps
+    := a2 = a2m1 eps
+    := m0x = a1 - a2
+    := b1 = sine_series ssig2 csig2 c1 - sine_series ssig1 csig1 c1
+    := b2 = sine_series ssig2 csig2 c2 - sine_series ssig1 csig1 c2
+    := j12 = m0x * sig12 + ((1f64 + a1) * b1 - (1f64 + a2) * b2)
+    (1f64 + a1) * (sig12 + b1), dn2 * (csig1 * ssig2) - dn1 * (ssig1 * csig2) - csig1 * csig2 * j12
+
+
+:= astroid_root (p : f64) (q : f64) (r : f64) : f64 =
+    := s = p * q / 4f64
+    := r2 = r * r
+    := r3 = r * r2
+    := disc = s * (s + 2f64 * r3)
+    := t3 = s + r3
+    := t = cbrt (t3 + (? t3 < 0f64 ?> 0f64 - sqrt (abs disc) |: sqrt (abs disc)))
+    := u_real = r + t + (? t = 0f64 ?> 0f64 |: r2 / t)
+    := u_complex = r + 2f64 * r * cos (atan2 (sqrt (abs disc)) (0f64 - (s + r3)) / 3f64)
+    := u = ? disc >= 0f64 ?> u_real |: u_complex
+    := v = sqrt (u * u + q)
+    := uv = ? u < 0f64 ?> q / (v - u) |: u + v
+    := w = (uv - q) / (2f64 * v)
+    uv / (sqrt (uv + w * w) + w)
+
+:= astroid (x : f64) (y : f64) : f64 =
+    := p = x * x
+    := q = y * y
+    := r = (p + q - 1f64) / 6f64
+    ? q = 0f64 && r <= 0f64 ?> 0f64 |: astroid_root p q r
+
+:== ellipsoid_pair =
+    {
+        sbet1 : f64
+        cbet1 : f64
+        dn1 : f64
+        sbet2 : f64
+        cbet2 : f64
+        dn2 : f64
+        lam12 : f64
+        slam12 : f64
+        clam12 : f64
+        ell : ellipsoid_shape
+    }
+
+:== start_guess = { sig12 : f64; salp1 : f64; calp1 : f64; salp2 : f64; calp2 : f64; dnm : f64 }
+
+:= astroid_start (g : ellipsoid_pair) (sbet12a : f64) (lamscale : f64) (x : f64) (y : f64) : f64 * f64 =
+    := k = astroid x y
+    := omg12a = lamscale * ((0f64 - x) * k / (1f64 + k))
+    := somg12 = sin omg12a
+    := comg12 = 0f64 - cos omg12a
+    g::cbet2 * somg12, sbet12a - g::cbet2 * g::sbet1 * somg12 * somg12 / (1f64 - comg12)
+
+:= antipodal_start (g : ellipsoid_pair) (sbet12a : f64) : f64 * f64 =
+    := lam12x = atan2 (0f64 - g::slam12) (0f64 - g::clam12)
+    := k2 = g::sbet1 * g::sbet1 * ecc2_prime_of g::ell
+    := eps = k2 / (2f64 * (1f64 + sqrt (1f64 + k2)) + k2)
+    := lamscale = flat_of g::ell * g::cbet1 * a3_on (third_flat_of g::ell) eps * pi
+    := x = lam12x / lamscale
+    := y = sbet12a / (lamscale * g::cbet1)
+    := near = y > 0f64 - tol1 () && x > -1f64 - xthresh ()
+    := s1 = min 1f64 (0f64 - x)
+    ? near ?> (s1, 0f64 - sqrt (1f64 - s1 * s1)) |: astroid_start g sbet12a lamscale x y
+
+:= inverse_start (g : ellipsoid_pair) : start_guess =
+    := sbet12 = g::sbet2 * g::cbet1 - g::cbet2 * g::sbet1
+    := cbet12 = g::cbet2 * g::cbet1 + g::sbet2 * g::sbet1
+    := sbet12a = g::sbet2 * g::cbet1 + g::cbet2 * g::sbet1
+    := shortline = cbet12 >= 0f64 && sbet12 < 0.5f64 && g::cbet2 * g::lam12 < 0.5f64
+    := sbetm2_raw = (g::sbet1 + g::sbet2) * (g::sbet1 + g::sbet2)
+    := sbetm2 = sbetm2_raw / (sbetm2_raw + (g::cbet1 + g::cbet2) * (g::cbet1 + g::cbet2))
+    := dnm = ? shortline ?> sqrt (1f64 + ecc2_prime_of g::ell * sbetm2) |: 1f64
+    := omg12 = g::lam12 / (flat1_of g::ell * dnm)
+    := somg12 = ? shortline ?> sin omg12 |: g::slam12
+    := comg12 = ? shortline ?> cos omg12 |: g::clam12
+    := salp1 = g::cbet2 * somg12
+    := calp1 =
+        ? comg12 >= 0f64
+        ?> sbet12 + g::cbet2 * g::sbet1 * somg12 * somg12 / (1f64 + comg12)
+        |: sbet12a - g::cbet2 * g::sbet1 * somg12 * somg12 / (1f64 - comg12)
+    := ssig12 = sqrt (salp1 * salp1 + calp1 * calp1)
+    := csig12 = g::sbet1 * g::sbet2 + g::cbet1 * g::cbet2 * comg12
+    := close = shortline && ssig12 < etol2_of g::ell
+    := n = third_flat_of g::ell
+    := plain = abs n > 0.1f64 || csig12 >= 0f64 || ssig12 >= 6f64 * abs n * pi * g::cbet1 * g::cbet1
+    := s1, c1 = ? close || plain ?> (salp1, calp1) |: antipodal_start g sbet12a
+    := ns1, nc1 = ? s1 <= 0f64 ?> (1f64, 0f64) |: normalized2 s1 c1
+    := tail = ? comg12 >= 0f64 ?> somg12 * somg12 / (1f64 + comg12) |: 1f64 - comg12
+    := s2, c2 = normalized2 (g::cbet1 * somg12) (sbet12 - g::cbet1 * g::sbet2 * tail)
+    ? close
+    ?> { sig12 = atan2 ssig12 csig12; salp1 = ns1; calp1 = nc1; salp2 = s2; calp2 = c2; dnm = dnm }
+    |: { sig12 = -1f64; salp1 = ns1; calp1 = nc1; salp2 = 0f64; calp2 = 0f64; dnm = dnm }
+
+:== lambda_step =
+    {
+        lam12 : f64
+        salp2 : f64
+        calp2 : f64
+        sig12 : f64
+        ssig1 : f64
+        csig1 : f64
+        ssig2 : f64
+        csig2 : f64
+        eps : f64
+        dlam12 : f64
+        domg12 : f64
+    }
+
+:= lambda12 (g : ellipsoid_pair) (salp1 : f64) (calp1_in : f64) (diffp : bool) : lambda_step =
+    := calp1 = ? g::sbet1 = 0f64 && calp1_in = 0f64 ?> 0f64 - tiny () |: calp1_in
+    := salp0 = salp1 * g::cbet1
+    := calp0 = sqrt (calp1 * calp1 + (salp1 * g::sbet1) * (salp1 * g::sbet1))
+    := somg1 = salp0 * g::sbet1
+    := comg1 = calp1 * g::cbet1
+    := ssig1, csig1 = normalized2 g::sbet1 comg1
+    := salp2 = ? not (g::cbet2 = g::cbet1) ?> salp0 / g::cbet2 |: salp1
+    := inner =
+        ? g::cbet1 < 0f64 - g::sbet1
+        ?> (g::cbet2 - g::cbet1) * (g::cbet1 + g::cbet2)
+        |: (g::sbet1 - g::sbet2) * (g::sbet1 + g::sbet2)
+    := calp2 =
+        ? not (g::cbet2 = g::cbet1) || not (abs g::sbet2 = 0f64 - g::sbet1)
+        ?> sqrt ((calp1 * g::cbet1) * (calp1 * g::cbet1) + inner) / g::cbet2
+        |: abs calp1
+    := somg2 = salp0 * g::sbet2
+    := comg2 = calp2 * g::cbet2
+    := ssig2, csig2 = normalized2 g::sbet2 comg2
+    := sig12 = atan2 (max 0f64 (csig1 * ssig2 - ssig1 * csig2)) (csig1 * csig2 + ssig1 * ssig2)
+    := somg12 = max 0f64 (comg1 * somg2 - somg1 * comg2)
+    := comg12 = comg1 * comg2 + somg1 * somg2
+    := eta = atan2 (somg12 * g::clam12 - comg12 * g::slam12) (comg12 * g::clam12 + somg12 * g::slam12)
+    := k2 = calp0 * calp0 * ecc2_prime_of g::ell
+    := eps = k2 / (2f64 * (1f64 + sqrt (1f64 + k2)) + k2)
+    := c3 = c3_series_on (third_flat_of g::ell) eps
+    := b312 = sine_series ssig2 csig2 c3 - sine_series ssig1 csig1 c3
+    := domg12 = 0f64 - flat_of g::ell * a3_on (third_flat_of g::ell) eps * salp0 * (sig12 + b312)
+    := _, m12b = lengths eps sig12 ssig1 csig1 g::dn1 ssig2 csig2 g::dn2
+    := f1 = flat1_of g::ell
+    := slope = ? calp2 = 0f64 ?> -2f64 * f1 * g::dn1 / g::sbet1 |: m12b * f1 / (calp2 * g::cbet2)
+    := dlam12 = ? diffp ?> slope |: 0f64
+    {
+        lam12 = eta + domg12
+        salp2 = salp2
+        calp2 = calp2
+        sig12 = sig12
+        ssig1 = ssig1
+        csig1 = csig1
+        ssig2 = ssig2
+        csig2 = csig2
+        eps = eps
+        dlam12 = dlam12
+        domg12 = domg12
+    }
+
+:== bracket =
+    {
+        numit : i32
+        tripn : bool
+        tripb : bool
+        salp1 : f64
+        calp1 : f64
+        salp1a : f64
+        calp1a : f64
+        salp1b : f64
+        calp1b : f64
+    }
+
+:= next_bracket (st : bracket) (r : lambda_step) : bracket =
+    := v = r::lam12
+    := take_b = v > 0f64 && (st::numit > newton_limit () || st::calp1 / st::salp1 > st::calp1b / st::salp1b)
+    := take_a =
+        not take_b && v < 0f64 && (st::numit > newton_limit () || st::calp1 / st::salp1 < st::calp1a / st::salp1a)
+    := salp1a = ? take_a ?> st::salp1 |: st::salp1a
+    := calp1a = ? take_a ?> st::calp1 |: st::calp1a
+    := salp1b = ? take_b ?> st::salp1 |: st::salp1b
+    := calp1b = ? take_b ?> st::calp1 |: st::calp1b
+    := numit = st::numit + 1i32
+    := dalp1 = ? r::dlam12 > 0f64 ?> (0f64 - v) / r::dlam12 |: 0f64
+    := nsalp1 = st::salp1 * cos dalp1 + st::calp1 * sin dalp1
+    := newton = numit < newton_limit () && r::dlam12 > 0f64 && abs dalp1 < pi && nsalp1 > 0f64
+    := ns, nc = normalized2 nsalp1 (st::calp1 * cos dalp1 - st::salp1 * sin dalp1)
+    := bs, bc = normalized2 ((salp1a + salp1b) / 2f64) ((calp1a + calp1b) / 2f64)
+    := tripb = abs (salp1a - bs) + (calp1a - bc) < tolb () || abs (bs - salp1b) + (bc - calp1b) < tolb ()
+    := next_salp1 = ? newton ?> ns |: bs
+    := next_calp1 = ? newton ?> nc |: bc
+    {
+        numit = numit
+        tripn = newton && abs v <= 16f64 * tol0 ()
+        tripb = not newton && tripb
+        salp1 = next_salp1
+        calp1 = next_calp1
+        salp1a = salp1a
+        calp1a = calp1a
+        salp1b = salp1b
+        calp1b = calp1b
+    }
+
+:~ ^ searched (g : ellipsoid_pair) (st : bracket) : bracket * lambda_step =
+    := r = lambda12 g st::salp1 st::calp1 (st::numit < newton_limit ())
+    := settled = st::tripb || not (abs r::lam12 >= (? st::tripn ?> 8f64 |: 1f64) * tol0 ())
+    ? settled || st::numit >= search_limit () ?> (st, r) |: searched g (next_bracket st r)
+
+:= reduced_latitude_on (ell : ellipsoid_shape) (lat : f64) : f64 * f64 * f64 =
+    := s0, c0 = sincosd lat
+    := s, c = normalized2 (s0 * flat1_of ell) c0
+    s, max (tiny ()) c, sqrt (1f64 + ecc2_prime_of ell * s * s)
+
+:= reduced_latitude (lat : f64) : f64 * f64 * f64 = reduced_latitude_on (wgs84_ellipsoid ()) lat
+
+:== solved =
+    {
+        s12 : f64
+        salp1 : f64
+        calp1 : f64
+        salp2 : f64
+        calp2 : f64
+        meridian : bool
+        somg12 : f64
+        comg12 : f64
+        m12 : f64
+    }
+
+:= short_solution (g : ellipsoid_pair) (guess : start_guess) : solved =
+    := omg12 = g::lam12 / (flat1_of g::ell * guess::dnm)
+    {
+        s12 = guess::sig12 * axis_b_of g::ell * guess::dnm
+        salp1 = guess::salp1
+        calp1 = guess::calp1
+        salp2 = guess::salp2
+        calp2 = guess::calp2
+        meridian = !-
+        somg12 = sin omg12
+        comg12 = cos omg12
+        m12 = guess::dnm * guess::dnm * axis_b_of g::ell * sin (guess::sig12 / guess::dnm)
+    }
+
+:= searched_solution (g : ellipsoid_pair) (guess : start_guess) : solved =
+    := start : bracket =
+        {
+            numit = 0i32
+            tripn = !-
+            tripb = !-
+            salp1 = guess::salp1
+            calp1 = guess::calp1
+            salp1a = tiny ()
+            calp1a = 1f64
+            salp1b = tiny ()
+            calp1b = -1f64
+        }
+    := st, r = searched g start
+    := s12b, m12b = lengths r::eps r::sig12 r::ssig1 r::csig1 g::dn1 r::ssig2 r::csig2 g::dn2
+    := sdomg12 = sin r::domg12
+    := cdomg12 = cos r::domg12
+    {
+        s12 = s12b * axis_b_of g::ell
+        salp1 = st::salp1
+        calp1 = st::calp1
+        salp2 = r::salp2
+        calp2 = r::calp2
+        meridian = !-
+        somg12 = g::slam12 * cdomg12 - g::clam12 * sdomg12
+        comg12 = g::clam12 * cdomg12 + g::slam12 * sdomg12
+        m12 = m12b * axis_b_of g::ell
+    }
+
+:= general_solution (g : ellipsoid_pair) : solved =
+    := guess = inverse_start g
+    ? guess::sig12 >= 0f64 ?> short_solution g guess |: searched_solution g guess
+
+:= meridian_solution (g : ellipsoid_pair) : option solved =
+    := ssig1 = g::sbet1
+    := csig1 = g::clam12 * g::cbet1
+    := ssig2 = g::sbet2
+    := csig2 = g::cbet2
+    := sig12 = atan2 (max 0f64 (csig1 * ssig2 - ssig1 * csig2)) (csig1 * csig2 + ssig1 * ssig2)
+    := s12x, m12x = lengths (third_flat_of g::ell) sig12 ssig1 csig1 g::dn1 ssig2 csig2 g::dn2
+    := degenerate = sig12 < 3f64 * tiny () || (sig12 < tol0 () && (s12x < 0f64 || m12x < 0f64))
+    := s12 = ? degenerate ?> 0f64 |: s12x * axis_b_of g::ell
+    := m12 = ? degenerate ?> 0f64 |: m12x * axis_b_of g::ell
+    ? sig12 < 1f64 || m12x >= 0f64 ?>
+        Some {
+            s12 = s12
+            salp1 = g::slam12
+            calp1 = g::clam12
+            salp2 = 0f64
+            calp2 = 1f64
+            meridian = !+
+            somg12 = 0f64
+            comg12 = 0f64
+            m12 = m12
+        }
+    |: None
+
+:= equatorial_solution (g : ellipsoid_pair) : solved =
+    := omg12 = g::lam12 / flat1_of g::ell
+    {
+        s12 = axis_of g::ell * g::lam12
+        salp1 = 1f64
+        calp1 = 0f64
+        salp2 = 1f64
+        calp2 = 0f64
+        meridian = !-
+        somg12 = sin omg12
+        comg12 = cos omg12
+        m12 = axis_b_of g::ell * sin omg12
+    }
+
+:= negated (x : f64) : f64 = -x
+
+:== canonical =
+    {
+        pair : ellipsoid_pair
+        sol : solved
+        swapp : f64
+        lonsign : f64
+        latsign : f64
+    }
+
+:= canonical_inverse_on (ell : ellipsoid_shape) (lat1 : f64) (lon1 : f64) (lat2 : f64) (lon2 : f64) : canonical =
+    := lon12_raw, lon12s_raw = ang_diff lon1 lon2
+    := lonsign0 = sign_of lon12_raw
+    := lon12 = lonsign0 * ang_round lon12_raw
+    := lon12s = ang_round ((180f64 - lon12) - lonsign0 * lon12s_raw)
+    := sl, cl = sincosd (? lon12 > 90f64 ?> lon12s |: lon12)
+    := clam12 = ? lon12 > 90f64 ?> negated cl |: cl
+    := la1 = ang_round lat1
+    := la2 = ang_round lat2
+    := swapp = ? abs la1 < abs la2 ?> -1f64 |: 1f64
+    := lonsign = lonsign0 * swapp
+    := first = ? swapp < 0f64 ?> la2 |: la1
+    := second = ? swapp < 0f64 ?> la1 |: la2
+    := latsign = sign_of (negated first)
+    := sbet1, cbet1, dn1 = reduced_latitude_on ell (first * latsign)
+    := sbet2_0, cbet2_0, _ = reduced_latitude_on ell (second * latsign)
+    := sbet2 = ? cbet1 < negated sbet1 && cbet2_0 = cbet1 ?> copysign sbet1 sbet2_0 |: sbet2_0
+    := cbet2 = ? not (cbet1 < negated sbet1) && abs sbet2_0 = negated sbet1 ?> cbet1 |: cbet2_0
+    := g : ellipsoid_pair =
+        {
+            sbet1 = sbet1
+            cbet1 = cbet1
+            dn1 = dn1
+            sbet2 = sbet2
+            cbet2 = cbet2
+            dn2 = sqrt (1f64 + ecc2_prime_of ell * sbet2 * sbet2)
+            lam12 = lon12 * degree ()
+            slam12 = sl
+            clam12 = clam12
+            ell = ell
+        }
+    := meridian = first * latsign = -90f64 || sl = 0f64
+    := via_meridian = ? meridian ?> meridian_solution g |: None
+    := sol =
+        ?= via_meridian ?|
+        | Some s => s
+        | None => ? sbet1 = 0f64 && lon12s >= ell::flattening * 180f64 ?> equatorial_solution g |: general_solution g
+    {
+        pair = g
+        sol = sol
+        swapp = swapp
+        lonsign = lonsign
+        latsign = latsign
+    }
+
+:= canonical_inverse (lat1 : f64) (lon1 : f64) (lat2 : f64) (lon2 : f64) : canonical =
+    canonical_inverse_on (wgs84_ellipsoid ()) lat1 lon1 lat2 lon2
+
+:= inverse_degrees (lat1 : f64) (lon1 : f64) (lat2 : f64) (lon2 : f64) : f64 * f64 * f64 =
+    := c = canonical_inverse lat1 lon1 lat2 lon2
+    := sol = c::sol
+    := swapp = c::swapp
+    := lonsign = c::lonsign
+    := latsign = c::latsign
+    := s1, c1, s2, c2 =
+        ? swapp < 0f64
+        ?> (sol::salp2, sol::calp2, sol::salp1, sol::calp1)
+        |: (sol::salp1, sol::calp1, sol::salp2, sol::calp2)
+    sol::s12, atan2d (s1 * swapp * lonsign) (c1 * swapp * latsign), atan2d (s2 * swapp * lonsign) (c2 * swapp * latsign)
+
+:= reduced_length (p : position wgs84) (q : position wgs84) : length metres =
+    := c = canonical_inverse (lat_of p) (lon_of p) (lat_of q) (lon_of q)
+    := s = c::sol
+    in_metres (s::m12 + 0f64)
+
+:! geodesic = length metres * angle degrees * angle degrees
+
+:= geodesic_between (p : position wgs84) (q : position wgs84) : geodesic =
+    := s, a1, a2 = inverse_degrees (lat_of p) (lon_of p) (lat_of q) (lon_of q)
+    geodesic (in_metres s, in_degrees a1, in_degrees a2)
+
+:= geodesic_length ((geodesic (s, _, _)) : geodesic) : length metres = s
+
+:= initial_azimuth ((geodesic (_, a, _)) : geodesic) : angle degrees = a
+
+:= final_azimuth ((geodesic (_, _, a)) : geodesic) : angle degrees = a
+
+:= on_wgs84 (lon : f64) (lat : f64) : position wgs84 = point_on lon lat
+
+:= c1p_series (eps : f64) : list f64 =
+    := x = eps * eps
+    := e2 = eps * eps
+    := e3 = e2 * eps
+    [
+        e3 * e3 * 38081f64 / 61440f64
+        e3 * e2 * 3467f64 / 7680f64
+        e2 * e2 * (-7173f64 * x + 2695f64) / 7680f64
+        e3 * (-225f64 * x + 116f64) / 384f64
+        e2 * ((4005f64 * x - 4736f64) * x + 3840f64) / 12288f64
+        eps * ((205f64 * x - 432f64) * x + 768f64) / 1536f64
+    ]
+
+:= ang_normalize (x : f64) : f64 =
+    := y = remainder360 x
+    ? y = -180f64 ?> 180f64 |: y
+
+:== line_end =
+    {
+        salp1 : f64
+        calp1 : f64
+        salp0 : f64
+        calp0 : f64
+        ssig1 : f64
+        csig1 : f64
+        ssig2 : f64
+        csig2 : f64
+        sig12 : f64
+        eps : f64
+        lat2 : f64
+        lon2 : f64
+        azi2 : f64
+        m12 : f64
+        big_m12 : f64
+    }
+
+:= direct_line_on (ell : ellipsoid_shape) (lat1 : f64) (lon1 : f64) (azi1 : f64) (s12 : f64) : line_end =
+    := salp1, calp1 = sincosd (ang_round (ang_normalize azi1))
+    := sbet1, cbet1, _ = reduced_latitude_on ell (ang_round lat1)
+    := salp0 = salp1 * cbet1
+    := calp0 = sqrt (calp1 * calp1 + (salp1 * sbet1) * (salp1 * sbet1))
+    := somg1 = salp0 * sbet1
+    := comg1 = ? not (sbet1 = 0f64) || not (calp1 = 0f64) ?> cbet1 * calp1 |: 1f64
+    := ssig1, csig1 = normalized2 sbet1 comg1
+    := k2 = calp0 * calp0 * ecc2_prime_of ell
+    := eps = k2 / (2f64 * (1f64 + sqrt (1f64 + k2)) + k2)
+    := b11 = sine_series ssig1 csig1 (c1_series eps)
+    := stau1 = ssig1 * cos b11 + csig1 * sin b11
+    := ctau1 = csig1 * cos b11 - ssig1 * sin b11
+    := c3 = c3_series_on (third_flat_of ell) eps
+    := b31 = sine_series ssig1 csig1 c3
+    := tau12 = s12 / (axis_b_of ell * (1f64 + a1m1 eps))
+    := stau2 = stau1 * cos tau12 + ctau1 * sin tau12
+    := ctau2 = ctau1 * cos tau12 - stau1 * sin tau12
+    := b12 = negated (sine_series stau2 ctau2 (c1p_series eps))
+    := sig12 = tau12 - (b12 - b11)
+    := ssig2 = ssig1 * cos sig12 + csig1 * sin sig12
+    := csig2_raw = csig1 * cos sig12 - ssig1 * sin sig12
+    := sbet2 = calp0 * ssig2
+    := cbet2_raw = sqrt (salp0 * salp0 + (calp0 * csig2_raw) * (calp0 * csig2_raw))
+    := cbet2 = ? cbet2_raw = 0f64 ?> tiny () |: cbet2_raw
+    := csig2 = ? cbet2_raw = 0f64 ?> tiny () |: csig2_raw
+    := e = sign_of salp0
+    := turned = atan2 (e * salp0 * ssig2) csig2 - atan2 (e * somg1) comg1
+    := omg12 = e * (sig12 - (atan2 ssig2 csig2 - atan2 ssig1 csig1) + turned)
+    := a3e = a3_on (third_flat_of ell) eps
+    := lam12 = omg12 + negated ell::flattening * salp0 * a3e * (sig12 + (sine_series ssig2 csig2 c3 - b31))
+    := lon2 = ang_normalize (ang_normalize lon1 + ang_normalize (lam12 * per_radian ()))
+    := dn1 = sqrt (1f64 + k2 * ssig1 * ssig1)
+    := dn2 = sqrt (1f64 + k2 * ssig2 * ssig2)
+    := c2 = c2_series eps
+    := b21 = sine_series ssig1 csig1 c2
+    := ab1 = (1f64 + a1m1 eps) * (sine_series ssig2 csig2 (c1_series eps) - b11)
+    := ab2 = (1f64 + a2m1 eps) * (sine_series ssig2 csig2 c2 - b21)
+    := j12 = (a1m1 eps - a2m1 eps) * sig12 + (ab1 - ab2)
+    := t = k2 * (ssig2 - ssig1) * (ssig2 + ssig1) / (dn1 + dn2)
+    {
+        salp1 = salp1
+        calp1 = calp1
+        salp0 = salp0
+        calp0 = calp0
+        ssig1 = ssig1
+        csig1 = csig1
+        ssig2 = ssig2
+        csig2 = csig2
+        sig12 = sig12
+        eps = eps
+        lat2 = atan2d sbet2 (flat1_of ell * cbet2)
+        lon2 = lon2
+        azi2 = atan2d salp0 (calp0 * csig2)
+        m12 = axis_b_of ell * ((dn2 * (csig1 * ssig2) - dn1 * (ssig1 * csig2)) - csig1 * csig2 * j12)
+        big_m12 = cos sig12 + (t * ssig2 - csig2 * j12) * ssig1 / dn1
+    }
+
+:= direct_line (lat1 : f64) (lon1 : f64) (azi1 : f64) (s12 : f64) : line_end =
+    direct_line_on (wgs84_ellipsoid ()) lat1 lon1 azi1 s12
+
+:= direct_degrees (lat1 : f64) (lon1 : f64) (azi1 : f64) (s12 : f64) : f64 * f64 * f64 =
+    := e = direct_line lat1 lon1 azi1 s12
+    e::lat2, e::lon2, e::azi2
+
+:= destination (p : position wgs84) ((angle azi) : angle degrees) ((length s) : length metres)
+    : position wgs84 * angle degrees
+    =
+    := lat2, lon2, azi2 = direct_degrees (lat_of p) (lon_of p) azi s
+    point_on lon2 lat2, in_degrees azi2
+
+:= on_geodtest_line (lat1 : f64) (lon1 : f64) (azi1 : f64) (lat2 : f64) (lon2 : f64) (azi2 : f64) (s12 : f64) : () =
+    := start = on_wgs84 lon1 lat1
+    metres_value (geodesic_length (geodesic_between start (on_wgs84 lon2 lat2)))
+    |> testing::_assert_approx_eq (Some 0.0000001f64) s12
+    := p, azi = destination start (in_degrees azi1) (in_metres s12)
+    := miss = sphere_distance (mean_earth_radius ()) (assumed_spherical p) (assumed_spherical (on_wgs84 lon2 lat2))
+    metres_value miss |> testing::_assert_approx_eq (Some 0.0000001f64) 0f64
+    degrees_value azi |> testing::_assert_approx_eq (Some 0.00000001f64) azi2
+
+:= ahead (lat1 : f64) (lon1 : f64) (azi1 : f64) (s12 : f64) (lat2 : f64) (lon2 : f64) (azi2 : f64) : () =
+    := p, azi = destination (on_wgs84 lon1 lat1) (in_degrees azi1) (in_metres s12)
+    lat_of p |> testing::_assert_approx_eq (Some 0.000000001f64) lat2
+    lon_of p |> testing::_assert_approx_eq (Some 0.000000001f64) lon2
+    degrees_value azi |> testing::_assert_approx_eq (Some 0.000000001f64) azi2
+
+:= agrees (lat1 : f64) (lon1 : f64) (lat2 : f64) (lon2 : f64) (s : f64) (a1 : f64) (a2 : f64) : () =
+    := g = geodesic_between (on_wgs84 lon1 lat1) (on_wgs84 lon2 lat2)
+    metres_value (geodesic_length g) |> testing::_assert_approx_eq (Some 0.000001f64) s
+    degrees_value (initial_azimuth g) |> testing::_assert_approx_eq (Some 0.000000001f64) a1
+    degrees_value (final_azimuth g) |> testing::_assert_approx_eq (Some 0.000000001f64) a2
+
+///> rust
+:# flinders_peak_to_buninyong_matches_the_published_geodesic =
+    := flinders = on_wgs84 144.42486788888888f64 -37.95103341666667f64
+    := g = geodesic_between flinders (on_wgs84 143.92649552777777f64 -37.65282113888889f64)
+    metres_value (geodesic_length g) |> _assert_approx_eq (Some 0.0005f64) 54972.271f64
+    degrees_value (initial_azimuth g) + 360f64 |> _assert_approx_eq (Some 0.000003f64) 306.86815833f64
+
+///> rust
+:# the_dragon_lines_match_the_reference_prototype =
+    agrees -16.52124470186522f64 -54.84617668588975f64 -14.50587683730899f64 -47.51290175050977f64
+        817693.0687907588f64 75.17851308159894f64 73.21429792799466f64
+    agrees -16.52124470186522f64 -54.84617668588975f64 34.41309477051948f64 132.4870981080507f64
+        17893993.41044487f64 -18.478243858333588f64 -158.4060167317922f64
+
+///> rust
+:# the_hard_cases_converge_to_the_reference_prototype =
+    agrees 0f64 0f64 0.5f64 179.7f64 19944127.420750458f64 15.556882793490544f64 164.44251389085494f64
+    agrees 0f64 0f64 0f64 179.9f64 20003008.42150941f64 9.545672694738908f64 170.4543273052611f64
+    agrees 10f64 0f64 -10f64 179.9f64 20003008.42150941f64 9.69335249789529f64 170.3066475021047f64
+    agrees 0f64 10f64 0f64 50f64 4452779.631730943f64 90f64 90f64
+    agrees -30f64 20f64 40f64 20f64 7749642.428290899f64 0f64 0f64
+
+///> rust
+:# the_sphere_misses_the_ellipsoid_by_more_than_700_m_on_sirius_to_817 =
+    := from_sirius = on_wgs84 -54.84617668588975f64 -16.52124470186522f64
+    := line = geodesic_between from_sirius (on_wgs84 -47.51290175050977f64 -14.50587683730899f64)
+    := ellipsoid = metres_value (geodesic_length line)
+    := sphere = metres_value (sphere_distance (mean_earth_radius ()) (sirius ()) (at_817 ()))
+    ellipsoid - sphere |> _assert_approx_eq (Some 0.001f64) 728.5361537913559f64
+
+///> rust
+:# the_direct_problem_matches_the_reference_prototype =
+    ahead -16.52124470186522f64 -54.84617668588975f64 75.17851308159894f64 817693.0687907588f64
+        -14.50587683730899f64 -47.512901750509776f64 73.21429792799466f64
+    ahead -37.95103341666667f64 144.42486788888888f64 -53.13184079711936f64 54972.27113920079f64
+        -37.652821138888896f64 143.92649552777777f64 -52.82636937097779f64
+    ahead 0f64 0f64 15.556882793490544f64 19944127.420750458f64 0.49999999999999356f64 179.7f64 164.44251389085494f64
+    ahead -30f64 20f64 0f64 7749642.428290899f64 40f64 20f64 0f64
+    ahead 40f64 -70f64 123f64 12345678.9f64 -38.53115507990674f64 16.242002686028854f64 124.78034936674285f64
+    ahead 89f64 10f64 200f64 500000f64 84.57286139752507f64 -6.394841209531705f64 -176.38146846054505f64
+
+///> rust
+:# going_the_inverse_length_along_the_inverse_azimuth_lands_on_817 =
+    := from_sirius = on_wgs84 -54.84617668588975f64 -16.52124470186522f64
+    := to_817 = on_wgs84 -47.51290175050977f64 -14.50587683730899f64
+    := line = geodesic_between from_sirius to_817
+    := p, azi = destination from_sirius (initial_azimuth line) (geodesic_length line)
+    lat_of p |> _assert_approx_eq (Some 0.0000000001f64) (lat_of to_817)
+    lon_of p |> _assert_approx_eq (Some 0.0000000001f64) (lon_of to_817)
+    degrees_value azi |> _assert_approx_eq (Some 0.0000000001f64) (degrees_value (final_azimuth line))
+
+///> rust
+:# a_destination_needs_a_length_in_metres fails "Unification" =
+    destination (on_wgs84 0f64 0f64) (in_degrees 90f64) (in_degrees 1f64) |> ignore
+
+///> rust
+:# mirrored_latitudes_reduce_to_bitwise_mirrored_values =
+    := s1, c1, d1 = reduced_latitude -85.123032565336f64
+    := s2, c2, d2 = reduced_latitude 85.123032565336f64
+    (s1 = negated s2, c1 = c2, d1 = d2) |> _assert_eq (!+, !+, !+)
+
+///> rust
+:# a_geodesic_needs_wgs84_positions fails "Unification" =
+    geodesic_between (sirius ()) (at_817 ()) |> ignore
+
+///> rust
+:# twenty_lines_of_karneys_geodtest_set_agree_to_a_tenth_of_a_micron =
+    on_geodtest_line 36.530042355041f64 0f64 176.125875162171f64 -48.16427077909777f64
+        5.762344694676511f64 175.33430831628542f64 9398502.0434687f64
+    on_geodtest_line 81.240456838189f64 0f64 43.278528055306f64 74.17697955688737f64
+        115.31220157176723f64 157.48333146455266f64 2353079.7130036f64
+    on_geodtest_line 53.884742776083f64 0f64 77.623070632639f64 17.414936596574556f64
+        92.3062513355145f64 142.806350264416f64 8610494.2475792f64
+    on_geodtest_line 18.358660935254f64 0f64 78.106338643501f64 5.356517758984946f64
+        109.94575890570935f64 111.07921331478698f64 11915350.6750211f64
+    on_geodtest_line 8.226828747671f64 0f64 111.1269645725f64 -8.516119211674269f64
+        178.68897958262923f64 68.98279854495524f64 19886305.6710041f64
+    on_geodtest_line 21.825596511879f64 0f64 104.713051412817f64 -21.839549437269582f64
+        179.40100701429313f64 75.3081295718558f64 19970733.5221378f64
+    on_geodtest_line 19.707097385334f64 0f64 20.996796804557f64 19.707739582810255f64
+        0.000260256428101053f64 20.996884567489086f64 76.1478894f64
+    on_geodtest_line 36.539490003454f64 0f64 77.519415005192f64 36.54055002629345f64
+        0.005935824203626787f64 77.52294910066635f64 544.3837714f64
+    on_geodtest_line 89.997817345644f64 0f64 2.624783190362f64 39.575446357285394f64
+        177.37513389772602f64 179.99987006158307f64 5619818.6599569f64
+    on_geodtest_line 89.994117468461f64 0f64 74.207345586457f64 47.4437655724694f64
+        105.78647516281782f64 179.99161749557928f64 4745561.793025f64
+    on_geodtest_line 89.99833069486f64 0f64 141.970826400559f64 -89.99660978510279f64
+        55.68763971258267f64 162.34152298647257f64 20003423.7670087f64
+    on_geodtest_line 89.994228888209f64 0f64 58.520253557699f64 -89.99093105079608f64
+        154.3475387394165f64 147.1321555328179f64 20003417.2667336f64
+    on_geodtest_line 6.169086571167f64 0f64 179.998607283442f64 -81.44365772329188f64
+        0.009314581453032444f64 179.9907235671047f64 9728514.005172f64
+    on_geodtest_line 28.973241272206f64 0f64 179.996414595469f64 -43.456416868420916f64
+        0.004683470856551929f64 179.99568235522887f64 8019730.0329496f64
+    on_geodtest_line 0.000290941474f64 0f64 89.996856866653f64 0.003161589143015711f64
+        81.07625972265579f64 89.9998138918001f64 9025367.9474346f64
+    on_geodtest_line 0.001770439458f64 0f64 89.997901122024f64 0.00200136450616809f64
+        92.96204127030522f64 90.00188151948645f64 10348487.0900944f64
+    on_geodtest_line 4.199535552987f64 0f64 90f64 -4.199535552987f64
+        179.398106343455f64 90f64 19970505.608097404f64
+    on_geodtest_line 85.123032565336f64 0f64 90f64 -85.123032565336f64
+        179.94856362681884f64 90f64 20003687.24858243f64
+    on_geodtest_line 21.004101257892f64 0f64 89.987453460903f64 -21.004101257877444f64
+        179.4364122001581f64 90.01254656447173f64 19974623.3063849f64
+    on_geodtest_line 35.094619264247f64 0f64 90.008937674811f64 -35.09461926425558f64
+        179.50579861359796f64 89.99106236363824f64 19981393.7420798f64
+
+:= reduced_length_from_meridian (lat1 : f64) (lat2 : f64) (lon2 : f64) : f64 =
+    metres_value (reduced_length (on_wgs84 0f64 lat1) (on_wgs84 lon2 lat2))
+
+///> rust
+:# reduced_lengths_match_karneys_geodtest =
+    := m12 = reduced_length_from_meridian
+    m12 36.530042355041f64 -48.164270779097768864f64 5.762344694676510456f64
+    |> _assert_approx_eq (Some 0.000001f64) 6333544.7732452481809f64
+    m12 8.226828747671f64 -8.516119211674268968f64 178.688979582629224039f64
+    |> _assert_approx_eq (Some 0.000001f64) 97496.4436255989712f64
+    m12 89.997817345644f64 39.575446357285395097f64 177.375133897726011603f64
+    |> _assert_approx_eq (Some 0.000001f64) 4923028.9320670410353f64

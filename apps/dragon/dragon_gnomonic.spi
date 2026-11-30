@@ -1,0 +1,208 @@
+///- --package .
+:# dragon_gnomonic static =
+    :< testing
+
+:< math
+:< measure
+:< dragon
+:< dragon_geodesic
+
+:! plane_metres = f64 * f64
+
+:= gnomonic_forward (centre : position wgs84) (p : position wgs84) : plane_metres =
+    := s, azi0, _ = inverse_degrees (lat_of centre) (lon_of centre) (lat_of p) (lon_of p)
+    := l = direct_line (lat_of centre) (lon_of centre) azi0 s
+    := rho = l::m12 / l::big_m12
+    := x, y = sincosd azi0
+    plane_metres (rho * x, rho * y)
+
+:~ ^ reverse_steps
+    (centre : position wgs84) (azi0 : f64) (rho : f64) (little : bool) (s : f64) (count : i32) (trip : bool)
+    : f64 * f64
+    =
+    := l = direct_line (lat_of centre) (lon_of centre) azi0 s
+    ? trip || count >= 9i32
+    ?> l::lat2, l::lon2
+    |:
+        := ds = ? little ?> (l::m12 - rho * l::big_m12) * l::big_m12 |: (rho * l::m12 - l::big_m12) * l::m12
+        := settled = not (abs ds >= 0.01f64 * tol0 () * axis_a ())
+        reverse_steps centre azi0 rho little (s - ds) (count + 1i32) settled
+
+:= gnomonic_reverse (centre : position wgs84) ((plane_metres (x, y)) : plane_metres) : position wgs84 =
+    := azi0 = atan2d x y
+    := rho0 = hypot x y
+    := s = axis_a () * atan2 rho0 (axis_a ())
+    := little = rho0 <= axis_a ()
+    := lat, lon = reverse_steps centre azi0 (? little ?> rho0 |: 1f64 / rho0) little s 0i32 !-
+    on_wgs84 lon lat
+
+:= plane_foot ((plane_metres (xa1, ya1)) : plane_metres) ((plane_metres (xa2, ya2)) : plane_metres)
+    ((plane_metres (xb, yb)) : plane_metres)
+    : plane_metres
+    =
+    := dx = xa2 - xa1
+    := dy = ya2 - ya1
+    := t = ((xb - xa1) * dx + (yb - ya1) * dy) / (dx * dx + dy * dy)
+    plane_metres (xa1 + t * dx, ya1 + t * dy)
+
+:~ ^ intercept_rounds
+    (a1 : position wgs84) (a2 : position wgs84) (b : position wgs84) (centre : position wgs84) (round : i32)
+    : position wgs84
+    =
+    ? round >= 10i32
+    ?> centre
+    |:
+        := foot = plane_foot (gnomonic_forward centre a1) (gnomonic_forward centre a2) (gnomonic_forward centre b)
+        intercept_rounds a1 a2 b (gnomonic_reverse centre foot) (round + 1i32)
+
+:= closest_on_geodesic (a1 : position wgs84) (a2 : position wgs84) (b : position wgs84) : position wgs84 =
+    := s, azi, _ = inverse_degrees (lat_of a1) (lon_of a1) (lat_of a2) (lon_of a2)
+    := lat0, lon0, _ = direct_degrees (lat_of a1) (lon_of a1) azi (s / 2f64)
+    intercept_rounds a1 a2 b (on_wgs84 lon0 lat0) 0i32
+
+:= plane_crossing ((plane_metres (xa1, ya1)) : plane_metres) ((plane_metres (xa2, ya2)) : plane_metres)
+    ((plane_metres (xb1, yb1)) : plane_metres) ((plane_metres (xb2, yb2)) : plane_metres)
+    : plane_metres
+    =
+    := dax = xa2 - xa1
+    := day = ya2 - ya1
+    := dbx = xb2 - xb1
+    := dby = yb2 - yb1
+    := t = ((xb1 - xa1) * dby - (yb1 - ya1) * dbx) / (dax * dby - day * dbx)
+    plane_metres (xa1 + t * dax, ya1 + t * day)
+
+:~ ^ crossing_rounds
+    (a1 : position wgs84) (a2 : position wgs84) (b1 : position wgs84) (b2 : position wgs84) (centre : position wgs84)
+    (round : i32)
+    : position wgs84
+    =
+    ? round >= 10i32
+    ?> centre
+    |:
+        := fa1 = gnomonic_forward centre a1
+        := fa2 = gnomonic_forward centre a2
+        := fb1 = gnomonic_forward centre b1
+        := fb2 = gnomonic_forward centre b2
+        crossing_rounds a1 a2 b1 b2 (gnomonic_reverse centre (plane_crossing fa1 fa2 fb1 fb2)) (round + 1i32)
+
+:= geodesic_crossing (a1 : position wgs84) (a2 : position wgs84) (b1 : position wgs84) (b2 : position wgs84)
+    : position wgs84
+    =
+    := s, azi, _ = inverse_degrees (lat_of a1) (lon_of a1) (lat_of a2) (lon_of a2)
+    := lat0, lon0, _ = direct_degrees (lat_of a1) (lon_of a1) azi (s / 2f64)
+    crossing_rounds a1 a2 b1 b2 (on_wgs84 lon0 lat0) 0i32
+
+:= miss_from_geodesic (a1 : position wgs84) (a2 : position wgs84) (b : position wgs84) : length metres =
+    := foot = closest_on_geodesic a1 a2 b
+    := s, _, _ = inverse_degrees (lat_of foot) (lon_of foot) (lat_of b) (lon_of b)
+    in_metres s
+
+:= turn_at_foot (a2 : position wgs84) (foot : position wgs84) (b : position wgs84) : f64 =
+    := _, line_azi, _ = inverse_degrees (lat_of foot) (lon_of foot) (lat_of a2) (lon_of a2)
+    := _, to_b, _ = inverse_degrees (lat_of foot) (lon_of foot) (lat_of b) (lon_of b)
+    remainder360 (to_b - line_azi)
+
+:= off_line (a1 : position wgs84) (a2 : position wgs84) (foot : position wgs84) : f64 =
+    := s1, _, _ = inverse_degrees (lat_of a1) (lon_of a1) (lat_of foot) (lon_of foot)
+    := s2, _, _ = inverse_degrees (lat_of foot) (lon_of foot) (lat_of a2) (lon_of a2)
+    := s, _, _ = inverse_degrees (lat_of a1) (lon_of a1) (lat_of a2) (lon_of a2)
+    s1 + s2 - s
+
+:= authalic_radius_of (ell : ellipsoid_shape) : f64 =
+    := e = sqrt (ecc2_of ell)
+    sqrt ((ell::axis * ell::axis + axis_b_of ell * axis_b_of ell * atanh e / e) / 2f64)
+
+:= reduced_length_on (ell : ellipsoid_shape) (azi : f64) (s : f64) : f64 =
+    := l = direct_line_on ell 0f64 0f64 azi s
+    l::m12
+
+:~ ^ conjugate_bisected (ell : ellipsoid_shape) (azi : f64) (lo : f64) (hi : f64) (k : i32) : f64 =
+    ? k >= 200i32
+    ?> (lo + hi) / 2f64
+    |:
+        := mid = (lo + hi) / 2f64
+        ? reduced_length_on ell azi lo * reduced_length_on ell azi mid <= 0f64
+        ?> conjugate_bisected ell azi lo mid (k + 1i32)
+        |: conjugate_bisected ell azi mid hi (k + 1i32)
+
+:= point_along (ell : ellipsoid_shape) (azi : f64) (s : f64) : f64 * f64 =
+    := l = direct_line_on ell 0f64 0f64 azi s
+    l::lat2, l::lon2
+
+:= interception_case () : position wgs84 * position wgs84 * position wgs84 =
+    on_wgs84 29f64 42f64, on_wgs84 -77f64 39f64, on_wgs84 -22f64 64f64
+
+///> rust
+:# the_closest_point_meets_the_target_at_a_right_angle_on_the_line =
+    := a1, a2, b = interception_case ()
+    := foot = closest_on_geodesic a1 a2 b
+    abs (turn_at_foot a2 foot b) |> _assert_approx_eq (Some 0.000000001f64) 90f64
+    off_line a1 a2 foot |> _assert_approx_eq (Some 0.000001f64) 0f64
+    lat_of foot |> _assert_approx_eq (Some 0.000000001f64) 54.928531497116914f64
+    lon_of foot |> _assert_approx_eq (Some 0.000000001f64) -21.937291066048793f64
+
+///> rust
+:# a_target_off_a_parallel_chord_snaps_to_its_symmetry_line =
+    := foot = closest_on_geodesic (on_wgs84 10f64 10f64) (on_wgs84 40f64 10f64) (on_wgs84 25f64 30f64)
+    lon_of foot |> _assert_approx_eq (Some 0.000000001f64) 25f64
+    lat_of foot |> _assert_approx_eq (Some 0.000000001f64) 10.34758762882087f64
+
+///> rust
+:# the_miss_is_the_geodesic_distance_to_the_closest_point =
+    := a1, a2, b = interception_case ()
+    metres_value (miss_from_geodesic a1 a2 b) |> _assert_approx_eq (Some 0.000001f64) 1010585.9988368173f64
+    metres_value (miss_from_geodesic (on_wgs84 10f64 10f64) (on_wgs84 40f64 10f64) (on_wgs84 25f64 30f64))
+    |> _assert_approx_eq (Some 0.000001f64) 2175812.2688626214f64
+
+///> rust
+:# two_geodesics_cross_at_a_point_on_both =
+    := a1, a2, b = interception_case ()
+    := b2 = on_wgs84 0f64 6f64
+    := x = geodesic_crossing a1 a2 b b2
+    off_line a1 a2 x |> _assert_approx_eq (Some 0.000001f64) 0f64
+    off_line b b2 x |> _assert_approx_eq (Some 0.000001f64) 0f64
+    lat_of x |> _assert_approx_eq (Some 0.000000001f64) 54.71702960894768f64
+    lon_of x |> _assert_approx_eq (Some 0.000000001f64) -14.563855744307737f64
+
+///> rust
+:# crossed_diagonals_meet_on_their_symmetry_meridian =
+    := x = geodesic_crossing (on_wgs84 0f64 0f64) (on_wgs84 10f64 10f64) (on_wgs84 0f64 10f64) (on_wgs84 10f64 0f64)
+    lon_of x |> _assert_approx_eq (Some 0.000000001f64) 5f64
+    lat_of x |> _assert_approx_eq (Some 0.000000001f64) 5.057770942399772f64
+
+///> rust
+:# nearly_coincident_geodesics_first_meet_at_karney_2023s_one_point_zero_zero_one_seven =
+    := ell = karney_n001 ()
+    := s = conjugate_bisected ell 45.062f64 2.5f64 3.5f64 0i32
+    := ratio = s / (pi * authalic_radius_of ell)
+    ratio |> _assert_approx_eq (Some 0.000000001f64) 1.0016900461209863f64
+    ratio |> _assert_approx_eq (Some 0.00005f64) 1.0017f64
+
+///> rust
+:# the_geodesic_crosses_itself_at_karney_2023s_next_closest_pair =
+    := ell = karney_n001 ()
+    := unit = pi * authalic_radius_of ell
+    := lat1, lon1 = point_along ell 45.062f64 (1.49755f64 * unit)
+    := lat2, lon2 = point_along ell 45.062f64 (-0.50583f64 * unit)
+    (abs (lat1 - lat2) < 0.0001f64 && abs (remainder360 (lon1 - lon2)) < 0.0001f64) |> _assert_eq !+
+
+///> rust
+:# the_inverse_on_another_ellipsoid_undoes_its_direct =
+    := ell = karney_n001 ()
+    := l = direct_line_on ell 10f64 20f64 45.062f64 1f64
+    := c = canonical_inverse_on ell 10f64 20f64 l::lat2 l::lon2
+    := s = c::sol
+    s::s12 |> _assert_approx_eq (Some 0.000000001f64) 1f64
+    s::m12 |> _assert_approx_eq (Some 0.000000001f64) l::m12
+
+///> rust
+:# the_gnomonic_projection_round_trips =
+    := centre = on_wgs84 20f64 30f64
+    := back = gnomonic_reverse centre (gnomonic_forward centre (on_wgs84 60f64 50f64))
+    lat_of back |> _assert_approx_eq (Some 0.000000000001f64) 50f64
+    lon_of back |> _assert_approx_eq (Some 0.000000000001f64) 60f64
+
+///> rust
+:# interception_needs_wgs84_positions fails "Unification" =
+    := p : position sphere = point_on 0f64 0f64
+    closest_on_geodesic p p p |> ignore

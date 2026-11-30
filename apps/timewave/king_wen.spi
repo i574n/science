@@ -1,0 +1,119 @@
+///- --package .
+:# king_wen static =
+    :< testing
+
+:< sm'_operators
+
+:| trigram =
+    | Heaven
+    | Earth
+    | Thunder
+    | Water
+    | Mountain
+    | Wind
+    | Fire
+    | Lake
+
+:! !! hexagram = i32
+
+:= trigram_bits (t : trigram) : i32 =
+    ?= t ?|
+    | Heaven => 7i32
+    | Earth => 0i32
+    | Thunder => 1i32
+    | Water => 2i32
+    | Mountain => 4i32
+    | Wind => 6i32
+    | Fire => 5i32
+    | Lake => 3i32
+
+:= stack (upper : trigram) (lower : trigram) : hexagram = hexagram (trigram_bits lower + 8i32 * trigram_bits upper)
+
+:= king_wen () : list hexagram =
+    [
+        stack Heaven Heaven; stack Earth Earth; stack Water Thunder; stack Mountain Water
+        stack Water Heaven; stack Heaven Water; stack Earth Water; stack Water Earth
+        stack Wind Heaven; stack Heaven Lake; stack Earth Heaven; stack Heaven Earth
+        stack Heaven Fire; stack Fire Heaven; stack Earth Mountain; stack Thunder Earth
+        stack Lake Thunder; stack Mountain Wind; stack Earth Lake; stack Wind Earth
+        stack Fire Thunder; stack Mountain Fire; stack Mountain Earth; stack Earth Thunder
+        stack Heaven Thunder; stack Mountain Heaven; stack Mountain Thunder; stack Lake Wind
+        stack Water Water; stack Fire Fire; stack Lake Mountain; stack Thunder Wind
+        stack Heaven Mountain; stack Thunder Heaven; stack Fire Earth; stack Earth Fire
+        stack Wind Fire; stack Fire Lake; stack Water Mountain; stack Thunder Water
+        stack Mountain Lake; stack Wind Thunder; stack Lake Heaven; stack Heaven Wind
+        stack Lake Earth; stack Earth Wind; stack Lake Water; stack Water Wind
+        stack Lake Fire; stack Fire Wind; stack Thunder Thunder; stack Mountain Mountain
+        stack Wind Mountain; stack Thunder Lake; stack Thunder Fire; stack Fire Mountain
+        stack Wind Wind; stack Lake Lake; stack Wind Water; stack Water Lake
+        stack Wind Lake; stack Thunder Mountain; stack Water Fire; stack Fire Water
+    ]
+
+:= bits ((hexagram h) : hexagram) : i32 = h
+
+:~ ^ pow2 (k : i32) : i32 = ? k <= 0i32 ?> 1i32 |: 2i32 * pow2 (k - 1i32)
+
+:= line_of (h : i32) (k : i32) : i32 = (h / pow2 k) % 2i32
+
+:~ ^ reversed_from (h : i32) (k : i32) (acc : i32) : i32 =
+    ? k >= 6i32 ?> acc |: reversed_from h (k + 1i32) (acc + line_of h k * pow2 (5i32 - k))
+
+:= inverse (h : hexagram) : hexagram = hexagram (reversed_from (bits h) 0i32 0i32)
+
+:= complement (h : hexagram) : hexagram = hexagram (63i32 - bits h)
+
+:~ ^ changed_lines (a : i32) (b : i32) (k : i32) (acc : i32) : i32 =
+    ? k >= 6i32 ?> acc |: changed_lines a b (k + 1i32) (acc + ? line_of a k = line_of b k ?> 0i32 |: 1i32)
+
+:= first_order_difference (a : hexagram) (b : hexagram) : i32 = changed_lines (bits a) (bits b) 0i32 0i32
+
+:~ ^ diffs_from (first : hexagram) (hs : list hexagram) : list i32 =
+    ?= hs ?|
+    | a :: b :: rest => first_order_difference a b :: diffs_from first (b :: rest)
+    | a :: [] => [ first_order_difference a first ]
+    | [] => []
+
+:= differences (hs : list hexagram) : list i32 =
+    ?= hs ?|
+    | first :: _ => diffs_from first hs
+    | [] => []
+
+:~ ^ pairs_hold (hs : list hexagram) : bool =
+    ?= hs ?|
+    | a :: b :: rest => (b = inverse a || (inverse a = a && b = complement a)) && pairs_hold rest
+    | [] => !+
+    | _ => !-
+
+:~ ^ count_of (v : i32) (xs : list i32) : i32 =
+    ?= xs ?|
+    | x :: rest => (? x = v ?> 1i32 |: 0i32) + count_of v rest
+    | [] => 0i32
+
+:~ ^ member (h : hexagram) (hs : list hexagram) : bool =
+    ?= hs ?|
+    | o :: rest => o = h || member h rest
+    | [] => !-
+
+:~ ^ distinct (hs : list hexagram) : bool =
+    ?= hs ?|
+    | h :: rest => not (member h rest) && distinct rest
+    | [] => !+
+
+///> rust
+:# the_king_wen_order_holds_64_distinct_hexagrams_in_inverse_or_complement_pairs =
+    (listm::length (king_wen ()), distinct (king_wen ()), pairs_hold (king_wen ())) |> _assert_eq (64i32, !+, !+)
+
+///> rust
+:# the_first_order_differences_have_no_fives_and_an_even_to_odd_ratio_of_3_to_1 =
+    := d = differences (king_wen ())
+    (
+        count_of 5i32 d,
+        count_of 1i32 d + count_of 3i32 d,
+        count_of 2i32 d + count_of 4i32 d + count_of 6i32 d,
+        d |> listm::fold (\ (a : i32) (x : i32) => a + x) 0i32
+    )
+    |> _assert_eq (0i32, 16i32, 48i32, 214i32)
+
+///> rust
+:# a_bare_line_pattern_is_not_a_hexagram fails "(hexagram : *)" =
+    inverse 7i32 |> ignore

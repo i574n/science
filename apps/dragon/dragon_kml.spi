@@ -1,0 +1,128 @@
+///- --package .
+:# dragon_kml static =
+    :< testing
+
+:< sm'_operators
+:< measure
+:< dragon
+
+:! placemark_name = string
+
+:| geometry =
+    | Point : position wgs84 * length metres
+    | Line : list (position wgs84 * length metres)
+
+:! placemark = placemark_name * geometry
+
+:= name_text ((placemark_name s) : placemark_name) : string = s
+
+:= placemark_named ((placemark (n, _)) : placemark) : placemark_name = n
+
+:= placemark_geometry ((placemark (_, g)) : placemark) : geometry = g
+
+:= located (lon : f64) (lat : f64) (alt : f64) : option (position wgs84 * length metres) =
+    position_of lon lat |> optionm::map (\ p => (p, in_metres alt))
+
+:= coordinate_of (tuple : string) : option (position wgs84 * length metres) =
+    ?= sm'::split_list "," tuple |> listm::map convert::parse_f64 ?|
+    | Some lon :: Some lat :: [] => located lon lat 0f64
+    | Some lon :: Some lat :: Some alt :: [] => located lon lat alt
+    | _ => None
+
+:= coordinates_of (text : string) : option (list (position wgs84 * length metres)) =
+    xml::replaced_space text
+    |> sm'::split_list " "
+    |> listm'::filter (\ (s : string) => not (s = ""))
+    |> listm::map coordinate_of
+    |> listm'::all_some
+
+:= element_text (node : xml::xml_node) : string =
+    xml::element_children node |> listm::map xml::node_text |> sm'::concat_list ""
+
+:= child_text (target : string) (node : xml::xml_node) : option string =
+    xml::first_child target (xml::element_children node) |> optionm::map element_text
+
+:= shape_coordinates (shape : string) (node : xml::xml_node) : option string =
+    xml::first_child shape (xml::element_children node) |> optionm::bind (child_text "coordinates")
+
+:= single_point (points : list (position wgs84 * length metres)) : option geometry =
+    ?= points ?|
+    | p :: [] => Some (Point p)
+    | _ => None
+
+:= geometry_of (node : xml::xml_node) : option geometry =
+    ?= shape_coordinates "Point" node ?|
+    | Some text => coordinates_of text |> optionm::bind single_point
+    | None => shape_coordinates "LineString" node |> optionm::bind coordinates_of |> optionm::map (\ ps => Line ps)
+
+:= placemark_of (node : xml::xml_node) : option placemark =
+    ?= child_text "name" node ?|
+    | Some n => geometry_of node |> optionm::map (\ g => placemark (placemark_name (sm'::trim n), g))
+    | None => None
+
+:~ ^ placemark_nodes (nodes : list xml::xml_node) : list xml::xml_node =
+    ?= nodes ?|
+    | [] => []
+    | n :: rest =>
+        := here = ? xml::xml_element_named "Placemark" n ?> [n] |: placemark_nodes (xml::element_children n)
+        listm::append here (placemark_nodes rest)
+
+:= decoded (kml : string) : list (option placemark) = placemark_nodes (xml::read_xml kml) |> listm::map placemark_of
+
+:= placemarks (kml : string) : list placemark = decoded kml |> listm'::choose id
+
+:= geometry_named (name : string) (items : list placemark) : option geometry =
+    items |> listm'::try_find_ (\ p => name_text (placemark_named p) = name) |> optionm::map placemark_geometry
+
+:= point_named (name : string) (items : list placemark) : option (position wgs84) =
+    ?= geometry_named name items ?|
+    | Some (Point (p, _)) => Some p
+    | _ => None
+
+:= sample_kml () : string =
+    "<kml><Document><Folder><name>places</name>"
+    ++# "<Placemark id=\"a\"><name>zurich</name>"
+    ++# "<Point><coordinates>8.5110564969524,47.39079837415064,0</coordinates></Point></Placemark>"
+    ++# "<Placemark id=\"b\"><name>hiroshima</name>"
+    ++# "<Point><coordinates>132.4870981080507,34.41309477051948,12.5</coordinates></Point></Placemark>"
+    ++# "<Placemark><name>dragon-&gt;817</name><LineString><coordinates>\n"
+    ++# "  -54.84617668588975,-16.52124470186522,0 132.4852908637753,6.84235208591315,0\n"
+    ++# "</coordinates></LineString></Placemark>"
+    ++# "<Placemark><name>broken</name><Point><coordinates>1,95,0</coordinates></Point></Placemark>"
+    ++# "</Folder></Document></kml>"
+
+///> rust
+:# every_placemark_is_decoded_and_a_bad_latitude_is_refused =
+    := found = decoded (sample_kml ())
+    (listm::length found : i32) |> _assert_eq 4i32
+    (listm::length (placemarks (sample_kml ())) : i32) |> _assert_eq 3i32
+
+///> rust
+:# each_name_finds_its_own_point_not_the_first_one_in_the_file =
+    := items = placemarks (sample_kml ())
+    ?= point_named "hiroshima" items ?|
+    | Some p =>
+        lon_of p |> _assert_approx_eq (tolerance ()) 132.4870981080507f64
+        lat_of p |> _assert_approx_eq (tolerance ()) 34.41309477051948f64
+    | None => failwith "hiroshima is a point"
+    ?= point_named "zurich" items ?|
+    | Some p => lon_of p |> _assert_approx_eq (tolerance ()) 8.5110564969524f64
+    | None => failwith "zurich is a point"
+
+///> rust
+:# a_line_keeps_its_vertices_and_its_escaped_name =
+    ?= geometry_named "dragon->817" (placemarks (sample_kml ())) ?|
+    | Some (Line ps) => (listm::length ps : i32) |> _assert_eq 2i32
+    | _ => failwith "dragon->817 is a line"
+
+///> rust
+:# a_kml_point_is_wgs84_and_needs_a_datum_choice_for_sphere_geometry =
+    ?= point_named "zurich" (placemarks (sample_kml ())) ?|
+    | Some p => degrees_apart (assumed_spherical p) (zurich ()) |> _assert_approx_eq (tolerance ()) 0f64
+    | None => failwith "zurich is a point"
+
+///> rust
+:# kml_points_cannot_skip_the_datum_choice fails "Unification" =
+    ?= point_named "zurich" (placemarks (sample_kml ())) ?|
+    | Some p => degrees_apart p (zurich ()) |> ignore
+    | None => ()

@@ -1,0 +1,139 @@
+///- --package .
+:# positions_bench static =
+    :< testing
+
+:< sm'_operators
+:< spk_daf
+:< spk_file
+:< global_school
+:< couple_rows
+:< confirm_bench
+:< cross_bench
+:< dev_cross_bench
+:< moon_span
+:< birth_columns
+
+:= mid_chart (day : day_charts) : option chart_positions =
+    := cs = charts_in day
+    := half : i32 = listm::length cs / 2i32
+    := _, found =
+        cs
+        |> listm::fold (\ (acc : i32 * option chart_positions) (c : chart_positions) =>
+            := i, kept = acc
+            i + 1i32, ? i = half ?> Some c |: kept) (0i32, None)
+    found
+
+:= longitudes_text (c : chart_positions) : string =
+    all_bodies () |> listm::fold (\ (acc : string) (b : body) => acc ++# "\t" ++#? longitude_of b c) ""
+
+:| row_kind =
+    | DrawnPair
+    | RealCouple
+
+:= row_kind_text (r : row_kind) : string =
+    ?= r ?|
+    | DrawnPair => "P"
+    | RealCouple => "R"
+
+:! !! draw_count = i32
+
+:| bench_mode =
+    | CrossDraws : draw_count
+    | EveryCouple
+
+:= mode_of (mode : string) (limit : i32) : option bench_mode =
+    ? mode = "real" ?> Some EveryCouple
+    |: ? (mode = "" || mode = "cross") && limit > 0i32 ?> Some (CrossDraws (draw_count limit)) |: None
+
+:| chart_source =
+    | AtInstant : f64
+    | OverDay : option zone_offset
+
+:= chart_source_of (date : civil_date) (p : partner_birth) : chart_source =
+    ?= precision_of date p ?|
+    | ExactInstant jd => AtInstant jd
+    | DayOnly _ => OverDay (birth_zone p)
+
+:= chart_source_text (s : chart_source) : string =
+    ?= s ?|
+    | AtInstant _ => "instant"
+    | OverDay (Some _) => "zoned day"
+    | OverDay None => "any-zone day"
+
+:= chart_at_birth (d : daf_bytes) (date : civil_date) (p : partner_birth) : option chart_positions =
+    ?= chart_source_of date p ?|
+    | AtInstant jd => chart_from_file d jd
+    | OverDay zone => day_from_civil d date zone |> optionm::bind mid_chart
+
+:= positions_line (kind : row_kind) (d : daf_bytes) (k : i32) (births : partner_birth * partner_birth) (pair : dev_person * dev_person) : option string =
+    := bride, groom = pair
+    := bride_birth, groom_birth = births
+    chart_at_birth d (dev_date bride) bride_birth
+    |> optionm::bind (\ (b : chart_positions) =>
+        chart_at_birth d (dev_date groom) groom_birth
+        |> optionm::map (\ (g : chart_positions) => row_kind_text kind ++# "\t" ++#? k ++# "\t" ++#? stratum_key (dev_stratum bride) ++# longitudes_text b ++# longitudes_text g))
+
+:= main () : i32 =
+    := limit : i32 = env::number_or "LIMIT" 100i32
+    ?= park_miller_of 20261127i64 ?|
+    | Some seed =>
+        ?= env::try_get_environment_variable "SPIRAL_DE440S" |> optionm::bind ephemeris_at ?|
+        | Some d =>
+            := rows : array string = sm'::split "\n" (file_system::read_all_text (env::get_environment_variable "PREPARED")) |> array
+            := pairs : array (dev_person * dev_person) = rows |> am'::choose dev_people
+            ?= mode_of (env::get_environment_variable "MODE") limit ?|
+            | Some mode =>
+                := kept =
+                    ?= mode ?|
+                    | EveryCouple =>
+                        := every_couple, _ =
+                            rows
+                            |> arraym::fold (\ (acc : list string * i32) (row : string) =>
+                                := out, i = acc
+                                ?= dev_people row |> optionm::bind (positions_line RealCouple d i (births_of row)) ?|
+                                | Some line => line :: out, i + 1i32
+                                | None => out, i + 1i32) ([], 0i32)
+                        every_couple
+                    | CrossDraws (draw_count n) =>
+                        := ks : array i32 = arraym::init (dyn n) (\ (i : i32) => i)
+                        := drawn, _ =
+                            ks
+                            |> arraym::fold (\ (acc : list string * park_miller) (k : i32) =>
+                                := out, state = acc
+                                := pair, next = dev_draw pairs state
+                                ?= positions_line DrawnPair d k (unknown_birth (), unknown_birth ()) pair ?|
+                                | Some line => line :: out, next
+                                | None => out, next) ([], seed)
+                        drawn
+                := lines : list string = listm::rev kept
+                file_system::write_all_text (env::get_environment_variable "OUT") (lines |> listm::fold (\ (acc : string) (l : string) => ? acc = "" ?> l |: acc ++# "\n" ++# l) "")
+                console::write_line ("POSITIONS pairs=" ++#? (am'::length pairs : i32) ++# " drawn=" ++#? limit ++# " written=" ++#? (listm::length lines : i32))
+                0i32
+            | None =>
+                console::write_line "MODE must be cross (with LIMIT > 0) or real"
+                2i32
+        | None =>
+            console::write_line "SPIRAL_DE440S must name a readable de440s.bsp"
+            1i32
+    | None =>
+        console::write_line "the seed is a Park-Miller state"
+        1i32
+
+///> rust
+:# an_unknown_mode_or_an_empty_draw_is_refused_at_the_edge =
+    (mode_of "rea" 10i32, mode_of "cross" 0i32, mode_of "real" 0i32 |> optionm::map (\ (_ : bench_mode) => 1i32)) |> _assert_eq (None, None, Some 1i32)
+
+///> rust
+:# the_mid_chart_of_three_is_the_second =
+    [ 1.0; 2.0; 3.0 ]
+    |> listm::map (\ (x : f64) => chart_of [ BodySun, x; BodyMoon, 0.0; BodyMars, 0.0; BodyMercury, 0.0; BodyJupiter, 0.0; BodyVenus, 0.0; BodySaturn, 0.0; BodyRahu, 0.0; BodyKetu, 0.0 ])
+    |> listm::fold (\ (acc : option (list chart_positions)) (c : option chart_positions) => acc |> optionm::bind (\ (xs : list chart_positions) => c |> optionm::map (\ (y : chart_positions) => y :: xs))) (Some [])
+    |> optionm::bind (day_charts_of 0.0 0.5)
+    |> optionm::bind mid_chart
+    |> optionm::map (longitude_of BodySun)
+    |> _assert_eq (Some 2.0)
+
+///> rust
+:# each_partner_is_charted_at_its_instant_its_zoned_day_or_the_any_zone_day =
+    := bride, groom = births_of "Q1\tQ2\t1990-01-01\t1991-01-01\tF\tM\tdev\tnone\t-3\t\t\t2448000.5"
+    civil_date_of 2447892.5 |> optionm::map (\ (date : civil_date) => chart_source_text (chart_source_of date bride), chart_source_text (chart_source_of date groom), chart_source_text (chart_source_of date (unknown_birth ()))) |> _assert_eq (Some ("zoned day", "instant", "any-zone day"))

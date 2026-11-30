@@ -1,0 +1,69 @@
+///- --package .
+:# mbti_threads static =
+    :< testing
+
+:< sm'_operators
+:< mbti_core
+
+:! !! thread = { left : i32; right : i32 }
+
+:| awareness_band =
+    | EgoBand
+    | ShadowBand
+
+:! !! compatibility_interval = { low : f64; high : f64 }
+
+:= thread_left ((thread t) : thread) : i32 = t::left
+
+:= thread_right ((thread t) : thread) : i32 = t::right
+
+:= band_of (position : i32) : awareness_band = ? position < 4i32 ?> EgoBand |: ShadowBand
+
+:~ ^ position_of (ranks : list i32) (target : i32) (k : i32) : i32 =
+    ?= ranks ?|
+    | r :: rest => ? r = target ?> k |: position_of rest target (k + 1i32)
+    | [] => 0i32 - 1i32
+
+:= threads_of (a : mbti_type) (b : mbti_type) : list thread =
+    := ra = ranks_of (beebe_stack a)
+    := rb = ranks_of (beebe_stack b)
+    := _, out =
+        ra
+        |> listm::fold (\ (acc : i32 * list thread) (f : i32) =>
+            := i, ts = acc
+            := j = position_of rb f 0i32
+            i + 1i32, (? j >= 0i32 ?> thread { left = i; right = j } :: ts |: ts)) (0i32, [])
+    listm::rev out
+
+:= interval_over (score : mbti_type -> mbti_type -> f64) (lefts : list mbti_type) (rights : list mbti_type) : option compatibility_interval =
+    := values = lefts |> listm::fold (\ (acc : list f64) (a : mbti_type) => rights |> listm::fold (\ (inner : list f64) (b : mbti_type) => score a b :: inner) acc) []
+    ?= values ?|
+    | v :: rest =>
+        := lo, hi = rest |> listm::fold (\ (m : f64 * f64) (x : f64) => := l, h = m in (? x < l ?> x |: l), (? x > h ?> x |: h)) (v, v)
+        Some (compatibility_interval { low = lo; high = hi })
+    | [] => None
+
+:= interval_width ((compatibility_interval c) : compatibility_interval) : f64 = c::high - c::low
+
+///> rust
+:# every_pair_of_types_shares_exactly_eight_threads_one_per_function =
+    := types = all_types ()
+    types |> listm::fold (\ (ok : bool) (a : mbti_type) => types |> listm::fold (\ (inner : bool) (b : mbti_type) => inner && listm::length (threads_of a b) = 8i32) ok) !+ |> _assert_eq !+
+
+///> rust
+:# a_type_meets_itself_only_on_the_diagonal =
+    all_types () |> listm::fold (\ (ok : bool) (a : mbti_type) => ok && (threads_of a a |> listm::fold (\ (d : bool) (t : thread) => d && thread_left t = thread_right t) !+)) !+ |> _assert_eq !+
+
+///> rust
+:# the_first_four_positions_are_ego_and_the_last_four_are_shadow =
+    [ 0i32; 3i32; 4i32; 7i32 ] |> listm::map (\ (p : i32) => ?= band_of p ?| | EgoBand => 0i32 | ShadowBand => 1i32) |> _assert_eq [ 0i32; 0i32; 1i32; 1i32 ]
+
+///> rust
+:# a_set_of_candidate_types_gives_a_certified_interval =
+    := types = all_types ()
+    := score = dyn (\ (a : mbti_type) (b : mbti_type) => conv (threads_of a b |> listm::fold (\ (n : i32) (t : thread) => ? thread_left t = thread_right t ?> n + 1i32 |: n) 0i32) : f64)
+    (interval_over score types types |> optionm::map interval_width, interval_over score [] types |> optionm::map interval_width) |> _assert_eq (Some 8.0, None)
+
+///> rust
+:# a_bare_pair_is_not_a_thread fails "(thread : *)" =
+    thread_left (1i32, 2i32) |> ignore

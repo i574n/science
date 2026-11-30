@@ -1,0 +1,90 @@
+///- --package .
+:# sunrise_check static =
+    :< testing
+
+:< sm'_operators
+:< spk_daf
+:< spk_file
+:< chart
+:< sunrise
+
+:! !! rise_row = { start : f64; latitude : f64; longitude : f64; delta_seconds : f64; disc : string; rise : f64; set : f64 }
+
+:= number_at (f : array string) (i : i32) : option f64 =
+    ? i < (am'::length f : i32) ?> sm'::trim (am'::index i f) |> convert::try_convert |: None
+
+:= rise_row_of (line : string) : option rise_row =
+    := f : array string = sm'::split " " line |> array
+    ? (am'::length f : i32) < 8i32 || am'::index 0i32 f <> "RISE"
+    ?> None
+    |:
+        ?= number_at f 1i32, number_at f 2i32, number_at f 3i32, number_at f 4i32, number_at f 6i32, number_at f 7i32 ?|
+        | Some jd, Some lat, Some lon, Some dt, Some r, Some s =>
+            Some (rise_row { start = jd; latitude = lat; longitude = lon; delta_seconds = dt; disc = am'::index 5i32 f; rise = r; set = s })
+        | _ => None
+
+:= row_disc ((rise_row r) : rise_row) : string = r::disc
+
+:= disc_named (name : string) : option rise_disc =
+    ? name = "CentreGeometric" || name = "HinduRising" ?> Some CentreGeometric
+    |? name = "CentreRefracted" ?> Some CentreRefracted
+    |? name = "UpperLimbRefracted" ?> Some UpperLimbRefracted
+    |: None
+
+:= gap_seconds (ours : option universal_time) (theirs : f64) : option f64 =
+    ? theirs < 0.0 ?> None |: ours |> optionm::map (\ (u : universal_time) => (universal_value u - theirs) * 86400.0)
+
+:= row_gaps (d : daf_bytes) ((rise_row r) : rise_row) : option (f64 * f64) =
+    ?= disc_named r::disc ?|
+    | Some disc =>
+        ?= observer_of r::latitude r::longitude ?|
+        | Some o =>
+            ?= delta_t_of r::delta_seconds ?|
+            | Some gap =>
+                := start = universal_time_of r::start
+                ?= gap_seconds (sunrise_after d gap o disc start) r::rise ?|
+                | Some a => gap_seconds (sunset_after d gap o disc start) r::set |> optionm::map (\ (b : f64) => a, b)
+                | None => None
+            | None => None
+        | None => None
+    | None => None
+
+:= summary (name : string) (gaps : list (f64 * f64)) : string =
+    := n, worst, sum =
+        gaps |> listm::fold (\ (acc : i32 * f64 * f64) (g : f64 * f64) =>
+            := k, w, s = acc
+            := a, b = g
+            := aa = abs a
+            := bb = abs b
+            := m = ? aa > bb ?> aa |: bb
+            k + 1i32, (? m > w ?> m |: w), s + a + b) (0i32, 0.0, 0.0)
+    := mean = ? n > 0i32 ?> sum / (2.0 * (conv n : f64)) |: 0.0
+    "SUNRISE-ORACLE disc=" ++# name ++# " rows=" ++#? n ++# " worst_abs_seconds=" ++#? worst ++# " mean_signed_seconds=" ++#? mean
+
+:= main () : i32 =
+    := rows : list rise_row = sm'::split "\n" (file_system::read_all_text (env::get_environment_variable "ORACLE")) |> array |> arraym::fold (\ (acc : list rise_row) (l : string) => ?= rise_row_of l ?| | Some r => r :: acc | None => acc) [] |> listm::rev
+    ?= env::try_get_environment_variable "SPIRAL_DE440S" |> optionm::bind ephemeris_at ?|
+    | Some d =>
+        console::write_line ("SUNRISE-ORACLE rows=" ++#? (listm::length rows : i32))
+        [ "CentreGeometric"; "CentreRefracted"; "UpperLimbRefracted"; "HinduRising" ]
+        |> listm::iter (\ (name : string) =>
+            := mine = rows |> listm::fold (\ (acc : list (f64 * f64)) (r : rise_row) => ? row_disc r = name ?> (?= row_gaps d r ?| | Some g => g :: acc | None => acc) |: acc) []
+            console::write_line (summary name mine))
+        0i32
+    | None =>
+        console::write_line "SUNRISE-ORACLE no de440s"
+        1i32
+
+///> rust
+:# an_oracle_line_reads_as_a_rise_row_and_other_lines_are_skipped =
+    (rise_row_of "RISE 2451545.5 23.1 75.7 63.8 CentreRefracted 2451545.55 2451546.05" |> optionm::map row_disc, rise_row_of "EPHE swieph 2.10")
+    |> _assert_eq (Some "CentreRefracted", None)
+
+///> rust
+:# hindu_rising_maps_to_the_unrefracted_disc_centre =
+    (disc_named "HinduRising" |> optionm::map (\ (d : rise_disc) => horizon_degrees (altitude_of_disc d)), disc_named "Other" |> optionm::map (\ (d : rise_disc) => 1.0))
+    |> _assert_eq (Some 0.0, None)
+
+///> rust
+:# a_bare_record_is_not_a_rise_row fails "(rise_row : *)" =
+    row_disc "x" |> ignore

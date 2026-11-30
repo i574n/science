@@ -1,0 +1,90 @@
+///- --package .
+:# dasha2_check static =
+    :< testing
+
+:< sm'_operators
+:< astro
+:< jyotish
+:< panchang
+:< yogini
+:< ashtottari
+
+:| dasha_system =
+    | YoginiSystem
+    | AshtottariSystem
+
+:! !! dasha2_row = { system : dasha_system; longitude : sidereal_longitude; lord : i32; years : f64 }
+
+:= cell (f : array string) (i : i32) : string = ? i >= 0i32 && i < (am'::length f : i32) ?> sm'::trim (am'::index i f) |: ""
+
+:= pyjhora_id (l : dasha_lord) : i32 =
+    ?= l ?|
+    | SunLord => 0i32
+    | MoonLord => 1i32
+    | MarsLord => 2i32
+    | MercuryLord => 3i32
+    | JupiterLord => 4i32
+    | VenusLord => 5i32
+    | SaturnLord => 6i32
+    | RahuLord => 7i32
+    | KetuLord => 8i32
+
+:= dasha2_row_of (line : string) : option dasha2_row =
+    := f : array string = sm'::split " " (sm'::trim line) |> array
+    := tag = cell f 0i32
+    := system = ? tag = "Y" ?> Some YoginiSystem |: (? tag = "A" ?> Some AshtottariSystem |: None)
+    ?= system ?|
+    | Some s =>
+        ?= convert::try_convert (cell f 1i32), convert::try_convert (cell f 2i32), convert::try_convert (cell f 3i32) ?|
+        | Some (lon : f64), Some (lord : i32), Some (years : f64) => Some (dasha2_row { system = s; longitude = sidereal_longitude lon; lord = lord; years = years })
+        | _ => None
+    | None => None
+
+:= row_misses ((dasha2_row r) : dasha2_row) : i32 * i32 =
+    ?= r::system ?|
+    | YoginiSystem =>
+        := y, _ = birth_yogini r::longitude
+        (? pyjhora_id (yogini_lord y) = r::lord ?> 0i32 |: 1i32), (? yogini_years_value (period_of y) = r::years ?> 0i32 |: 1i32)
+    | AshtottariSystem =>
+        := l, _ = birth_ashtottari r::longitude
+        (? pyjhora_id l = r::lord ?> 0i32 |: 1i32), (? ashtottari_years_value (ashtottari_period l) = r::years ?> 0i32 |: 1i32)
+
+:= is_yogini ((dasha2_row r) : dasha2_row) : bool = ?= r::system ?| | YoginiSystem => !+ | AshtottariSystem => !-
+
+:= tally (rows : array dasha2_row) (want_yogini : bool) : i32 * i32 * i32 =
+    rows
+    |> arraym::fold (\ (acc : i32 * i32 * i32) (r : dasha2_row) =>
+        := n, lm, ym = acc
+        ? is_yogini r = want_yogini ?> (:= a, b = row_misses r in n + 1i32, lm + a, ym + b) |: acc) (0i32, 0i32, 0i32)
+
+:= expected_rows () : i32 = 5760i32
+
+:= complete_table (yogini_rows : i32) (ashtottari_rows : i32) : bool = yogini_rows = expected_rows () && ashtottari_rows = expected_rows ()
+
+:= main () : i32 =
+    := rows : array dasha2_row = sm'::split "\n" (file_system::read_all_text (env::get_environment_variable "ORACLE")) |> array |> am'::choose dasha2_row_of
+    := yn, yl, yy = tally rows !+
+    := an, al, ay = tally rows !-
+    console::write_line ("DASHA2-ORACLE yogini rows=" ++#? yn ++# " lord_mismatches=" ++#? yl ++# " years_mismatches=" ++#? yy)
+    console::write_line ("DASHA2-ORACLE ashtottari rows=" ++#? an ++# " lord_mismatches=" ++#? al ++# " years_mismatches=" ++#? ay)
+    ? complete_table yn an
+    ?> 0i32
+    |:
+        console::write_line ("DASHA2-ORACLE VOID expected " ++#? expected_rows () ++# " rows per system")
+        2i32
+
+///> rust
+:# oracle_rows_decode_by_system_and_other_lines_are_skipped =
+    [ "Y 0.03125 2 4"; "A 80.0 3 17"; "SEED yogini=1"; "Y x 2 4" ] |> listm::map (\ (l : string) => dasha2_row_of l |> optionm::map is_yogini) |> _assert_eq [ Some !+; Some !-; None; None ]
+
+///> rust
+:# the_first_star_starts_bhramari_ruled_by_mangala_for_four_years_in_pyjhora_ids =
+    [ "Y 0.03125 2 4"; "Y 0.03125 1 4"; "A 0.03125 7 12" ] |> listm::map (\ (l : string) => dasha2_row_of l |> optionm::map row_misses) |> _assert_eq [ Some (0i32, 0i32); Some (1i32, 0i32); Some (0i32, 0i32) ]
+
+///> rust
+:# a_bare_record_is_not_a_dasha2_row fails "(dasha2_row : *)" =
+    is_yogini 1i32 |> ignore
+
+///> rust
+:# a_short_oracle_table_is_void_not_a_pass =
+    (complete_table 5760i32 5760i32, complete_table 1i32 0i32, complete_table 5760i32 0i32) |> _assert_eq (!+, !-, !-)

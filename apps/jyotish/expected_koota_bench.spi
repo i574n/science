@@ -1,0 +1,117 @@
+///- --package .
+:# expected_koota_bench static =
+    :< testing
+
+:< sm'_operators
+:< spk_daf
+:< spk_file
+:< global_school
+:< moon_span
+:< koota
+:< couple_rows
+:< confirm_bench
+:< cross_bench
+:< dev_cross_bench
+:< birth_columns
+
+:! !! weighted_pada = { place : pada_index; weight : f64 }
+
+:= place_of ((weighted_pada w) : weighted_pada) : pada_index = w::place
+
+:= weight_of ((weighted_pada w) : weighted_pada) : f64 = w::weight
+
+:= weighted_places (s : moon_span) : list weighted_pada =
+    := parts = segments s
+    := total = parts |> listm::fold (\ (acc : f64) (g : moon_segment) => acc + (segment_until g - segment_from g)) 0.0
+    := n : i32 = listm::length parts
+    parts
+    |> listm::fold (\ (acc : list weighted_pada) (g : moon_segment) =>
+        ?= moon_place_of_pada (segment_pada g) ?|
+        | Some p =>
+            := w = ? total > 0.0 ?> (segment_until g - segment_from g) / total |: 1.0 / (conv n : f64)
+            weighted_pada { place = p; weight = w } :: acc
+        | None => acc) []
+
+:= expected_points (f : partners -> f64) (brides : list weighted_pada) (grooms : list weighted_pada) : f64 =
+    brides
+    |> listm::fold (\ (acc : f64) (b : weighted_pada) =>
+        grooms |> listm::fold (\ (inner : f64) (g : weighted_pada) => inner + weight_of b * weight_of g * f (partners_of (place_of b) (place_of g))) acc) 0.0
+
+:= expected_line (d : daf_bytes) (row : i32) (births : partner_birth * partner_birth) (pair : dev_person * dev_person) : option string =
+    := bride, groom = pair
+    := bride_birth, groom_birth = births
+    span_of d (precision_of (dev_date bride) bride_birth)
+    |> optionm::bind (\ (sb : moon_span) =>
+        span_of d (precision_of (dev_date groom) groom_birth)
+        |> optionm::map (\ (sg : moon_span) =>
+            := bs = weighted_places sb
+            := gs = weighted_places sg
+            := values = dyn (classical_kootas ()) |> listm::map (\ (f : partners -> f64) => expected_points f bs gs)
+            := total = values |> listm::fold (\ (acc : f64) (v : f64) => acc + v) 0.0
+            := cells = values |> listm::fold (\ (acc : string) (v : f64) => acc ++# "\t" ++#? v) ""
+            "K\t" ++#? row ++# "\t" ++#? stratum_key (dev_stratum bride) ++# cells ++# "\t" ++#? total))
+
+:! !! draw_window = { first : i32; count : i32 }
+
+:| koota_mode =
+    | RealCouples
+    | CrossDraws : draw_window
+
+:= koota_mode_of (mode : string) (offset : i32) (limit : i32) : option koota_mode =
+    ? mode = "" || mode = "real" ?> Some RealCouples
+    |: ? mode = "cross" && offset >= 0i32 && limit > 0i32 ?> Some (CrossDraws (draw_window { first = offset; count = limit })) |: None
+
+:= cross_lines (d : daf_bytes) (pairs : array (dev_person * dev_person)) (seed : park_miller) ((draw_window w) : draw_window) : list string =
+    := ks : array i32 = arraym::init (dyn w::count) (\ (i : i32) => w::first + i)
+    := drawn, _ =
+        ks
+        |> arraym::fold (\ (acc : list string * park_miller) (k : i32) =>
+            := out, state = acc
+            := pair, next = dev_draw pairs state
+            ?= expected_line d k (unknown_birth (), unknown_birth ()) pair ?|
+            | Some line => line :: out, next
+            | None => out, next) ([], advance seed (3i32 * w::first))
+    drawn
+
+:= real_lines (d : daf_bytes) (rows : array string) : list string =
+    := kept, _ =
+        rows
+        |> arraym::fold (\ (acc : list string * i32) (row : string) =>
+            := out, i = acc
+            ?= dev_people row |> optionm::bind (expected_line d i (births_of row)) ?|
+            | Some line => line :: out, i + 1i32
+            | None => out, i + 1i32) ([], 0i32)
+    kept
+
+:= main () : i32 =
+    ?= env::try_get_environment_variable "SPIRAL_DE440S" |> optionm::bind ephemeris_at ?|
+    | Some d =>
+        := rows : array string = sm'::split "\n" (file_system::read_all_text (env::get_environment_variable "PREPARED")) |> array
+        ?= koota_mode_of (env::get_environment_variable "MODE") (env::number_or "OFFSET" 0i32) (env::number_or "LIMIT" 0i32) ?|
+        | None =>
+            console::write_line "MODE must be real, or cross with OFFSET >= 0 and LIMIT > 0"
+            2i32
+        | Some mode =>
+        := kept =
+            ?= mode ?|
+            | RealCouples => real_lines d rows
+            | CrossDraws w =>
+                ?= park_miller_of 20261127i64 ?|
+                | Some seed => cross_lines d (rows |> am'::choose dev_people) seed w
+                | None => []
+        := lines : list string = listm::rev kept
+        file_system::write_all_text (env::get_environment_variable "OUT") (lines |> listm::fold (\ (acc : string) (l : string) => ? acc = "" ?> l |: acc ++# "\n" ++# l) "")
+        console::write_line ("EXPECTED_KOOTA rows=" ++#? (am'::length rows : i32) ++# " written=" ++#? (listm::length lines : i32))
+        0i32
+    | None =>
+        console::write_line "SPIRAL_DE440S must name a readable de440s.bsp"
+        1i32
+
+///> rust
+:# the_mode_is_decoded_once_and_a_bad_cross_window_is_refused =
+    := flag = dyn (\ (o : option koota_mode) => ?= o ?| | Some RealCouples => 1i32 | Some (CrossDraws _) => 2i32 | None => 0i32)
+    (flag (koota_mode_of "" 0i32 0i32), flag (koota_mode_of "cross" 100i32 800i32), flag (koota_mode_of "cross" 0i32 0i32), flag (koota_mode_of "crosss" 0i32 5i32)) |> _assert_eq (1i32, 2i32, 0i32, 0i32)
+
+///> rust
+:# an_instant_birth_puts_all_weight_on_one_pada =
+    pada_index_of 5i32 |> optionm::map (\ (p : pada_index) => weighted_places (instant_span 2450000.0 p) |> listm::map weight_of) |> _assert_eq (Some [ 1.0 ])

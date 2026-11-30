@@ -1,0 +1,190 @@
+///- --package .
+:# gazetteer static =
+    :< testing
+
+:< sm'_operators
+
+:! !! folded_name = string
+
+:! !! population = i32
+
+:! !! country_code = string
+
+:! !! admin_name = string
+
+:! !! name_entry =
+    {
+        key : folded_name
+        id : place::geonames_id
+        people : population
+        country : country_code
+        admin : admin_name
+    }
+
+:= marks () : list (string * string) =
+    [ ("á", "a"); ("à", "a"); ("â", "a"); ("ã", "a"); ("ä", "a"); ("å", "a"); ("ā", "a"); ("ă", "a") ]
+    |> listm::append [ ("ą", "a"); ("ç", "c"); ("ć", "c"); ("ĉ", "c"); ("ċ", "c"); ("č", "c"); ("ď", "d"); ("đ", "d") ]
+    |> listm::append [ ("ð", "d"); ("é", "e"); ("è", "e"); ("ê", "e"); ("ë", "e"); ("ē", "e"); ("ĕ", "e"); ("ė", "e") ]
+    |> listm::append [ ("ę", "e"); ("ě", "e"); ("ĝ", "g"); ("ğ", "g"); ("ġ", "g"); ("ģ", "g"); ("ĥ", "h"); ("ħ", "h") ]
+    |> listm::append [ ("í", "i"); ("ì", "i"); ("î", "i"); ("ï", "i"); ("ĩ", "i"); ("ī", "i"); ("ĭ", "i"); ("į", "i") ]
+    |> listm::append [ ("ı", "i"); ("ĵ", "j"); ("ķ", "k"); ("ĺ", "l"); ("ļ", "l"); ("ľ", "l"); ("ŀ", "l"); ("ł", "l") ]
+    |> listm::append [ ("ñ", "n"); ("ń", "n"); ("ņ", "n"); ("ň", "n"); ("ó", "o"); ("ò", "o"); ("ô", "o"); ("õ", "o") ]
+    |> listm::append [ ("ö", "o"); ("ø", "o"); ("ō", "o"); ("ŏ", "o"); ("ő", "o"); ("ŕ", "r"); ("ŗ", "r"); ("ř", "r") ]
+    |> listm::append [ ("ś", "s"); ("ŝ", "s"); ("ş", "s"); ("š", "s"); ("ș", "s"); ("ţ", "t"); ("ť", "t"); ("ț", "t") ]
+    |> listm::append [ ("ŧ", "t"); ("ú", "u"); ("ù", "u"); ("û", "u"); ("ü", "u"); ("ũ", "u"); ("ū", "u"); ("ŭ", "u") ]
+    |> listm::append [ ("ů", "u"); ("ű", "u"); ("ų", "u"); ("ŵ", "w"); ("ý", "y"); ("ÿ", "y"); ("ŷ", "y"); ("ź", "z") ]
+    |> listm::append [ ("ż", "z"); ("ž", "z"); ("ß", "ss"); ("æ", "ae"); ("œ", "oe"); ("þ", "th"); ("̇", "") ]
+
+:= no_break_space () : string = " "
+
+:= narrow_no_break_space () : string = " "
+
+:= breaks () : list string = [ "-"; "'"; "."; ","; "("; ")"; "\t"; no_break_space (); narrow_no_break_space () ]
+
+:= unmark (s : string) ((from, into) : string * string) : string = sm'::replace from into s
+
+:= unbreak (s : string) (c : string) : string = sm'::replace c " " s
+
+:~ ^ squeeze (s : string) : string =
+    := t = sm'::replace "  " " " s
+    ? t = s ?> s |: squeeze t
+
+:= fold_name (s : string) : folded_name =
+    := low = sm'::to_lower (sm'::trim (dyn s))
+    := plain = dyn (marks ()) |> listm::fold unmark low
+    folded_name (sm'::trim (squeeze (breaks () |> listm::fold unbreak plain)))
+
+:= key_text ((folded_name s) : folded_name) : string = s
+
+:= people_count ((population n) : population) : i32 = n
+
+:= country_text ((country_code c) : country_code) : string = c
+
+:= admin_text ((admin_name a) : admin_name) : string = a
+
+:= entry_key ((name_entry e) : name_entry) : string = key_text e::key
+
+:= entry_people ((name_entry e) : name_entry) : i32 = people_count e::people
+
+:= entry_id ((name_entry e) : name_entry) : place::geonames_id = e::id
+
+:= entry_where ((name_entry e) : name_entry) : string * string = admin_text e::admin, country_text e::country
+
+:= entry_of (id : i32) (people : i32) (country : string) (admin : string) (name : string) : option name_entry =
+    := key = fold_name name
+    := count = population (? people < 0i32 ?> 0i32 |: people)
+    := c, a = country_code country, admin_name admin
+    place::geonames_id_of id
+    |> optionm::map (\ g => name_entry { key = key; id = g; people = count; country = c; admin = a })
+
+:= exact (q : string) (e : name_entry) : bool = entry_key e = q
+
+:= prefixed (q : string) (e : name_entry) : bool = sm'::starts_with q (entry_key e)
+
+:= same_place (e : name_entry) (other : name_entry) : bool =
+    place::id_value (entry_id e) = place::id_value (entry_id other)
+
+:~ ^ insert_ranked (e : name_entry) (ranked : list name_entry) : list name_entry =
+    ?= ranked ?|
+    | head :: rest =>
+        ? same_place e head ?> ranked
+        |? entry_people e > entry_people head ?> e :: ranked
+        |: head :: insert_ranked e rest
+    | [] => [ e ]
+
+:= rank (ranked : list name_entry) (e : name_entry) : list name_entry = insert_ranked e ranked
+
+:= ranked_where (keep : name_entry -> bool) (entries : list name_entry) : list name_entry =
+    entries |> listm'::filter keep |> listm::fold rank []
+
+:= candidates (entries : list name_entry) (query : string) : list name_entry =
+    := q = key_text (fold_name query)
+    ? q = "" ?> [] |:
+        ?= ranked_where (exact q) entries ?|
+        | [] => ranked_where (prefixed q) entries
+        | hits => hits
+
+:= keep_entry (acc : list name_entry) (o : option name_entry) : list name_entry =
+    ?= o ?|
+    | Some e => e :: acc
+    | None => acc
+
+:= entry_row ((id, people, country, admin, name) : i32 * i32 * string * string * string) : option name_entry =
+    entry_of id people country admin name
+
+:== index_row = { key : string; id : i32; people : i32; country : string; admin : string }
+
+:= entry_of_index_line (line : string) : option name_entry =
+    := r : index_row = json::decode line
+    entry_of r::id r::people r::country r::admin r::key
+
+:= entries_of_index_lines (lines : list string) : list name_entry =
+    lines |> listm::map entry_of_index_line |> listm::fold keep_entry []
+
+:= fixture_rows () : list (i32 * i32 * string * string * string) =
+    [
+        (3448439i32, 12400232i32, "BR", "Sao Paulo", "São Paulo")
+        (3448439i32, 12400232i32, "BR", "Sao Paulo", "Sampa")
+        (3448433i32, 23000i32, "BR", "Amazonas", "São Paulo de Olivença")
+        (2267057i32, 517802i32, "PT", "Lisbon", "Lisbon")
+        (2267057i32, 517802i32, "PT", "Lisbon", "Lisboa")
+        (1850147i32, 8336599i32, "JP", "Tokyo", "Tokyo")
+        (1850147i32, 8336599i32, "JP", "Tokyo", "東京")
+        (4250542i32, 114394i32, "US", "Illinois", "Springfield")
+        (4409896i32, 169176i32, "US", "Missouri", "Springfield")
+        (0i32, 5i32, "XX", "None", "Nowhere")
+    ]
+
+:= fixture () : list name_entry =
+    dyn (fixture_rows ()) |> listm::map entry_row |> listm::fold keep_entry []
+
+:= found_in (entries : list name_entry) (query : string) : list i32 =
+    candidates entries query |> listm::map (\ e => place::id_value (entry_id e))
+
+:= found (query : string) : list i32 = found_in (fixture ()) query
+
+///> rust
+:# accents_case_and_hyphens_fold_to_one_key_and_other_scripts_keep_their_own =
+    (key_text (fold_name "São Paulo"), key_text (fold_name "  sao-PAULO "), key_text (fold_name "東京"))
+    |> _assert_eq ("sao paulo", "sao paulo", "東京")
+
+///> rust
+:# central_european_and_turkish_marks_fold_to_plain_latin =
+    (key_text (fold_name "Łódź"), key_text (fold_name "Brașov"), key_text (fold_name "Plzeň"), key_text (fold_name "İzmir"))
+    |> _assert_eq ("lodz", "brasov", "plzen", "izmir")
+
+///> rust
+:# runs_of_spaces_tabs_and_no_break_spaces_fold_to_one_space =
+    (key_text (fold_name "a         b"), key_text (fold_name "a \t\t  b"), key_text (fold_name ("sawai" ++# no_break_space () ++# "madhopur")), key_text (fold_name ("a" ++# narrow_no_break_space () ++# "b")))
+    |> _assert_eq ("a b", "a b", "sawai madhopur", "a b")
+
+///> rust
+:# an_alternate_name_or_another_script_finds_its_place_once =
+    (found "Lisboa", found "lisbon", found "Sampa", found "東京")
+    |> _assert_eq ([ 2267057i32 ], [ 2267057i32 ], [ 3448439i32 ], [ 1850147i32 ])
+
+///> rust
+:# an_ambiguous_name_returns_every_place_most_populous_first_with_its_region =
+    := wheres = candidates (fixture ()) "springfield" |> listm::map entry_where
+    (found "springfield", wheres) |> _assert_eq ([ 4409896i32; 4250542i32 ], [ ("Missouri", "US"); ("Illinois", "US") ])
+
+///> rust
+:# exact_matches_hide_prefix_matches_and_a_prefix_lists_the_largest_first =
+    (found "sao paulo de olivenca", found "sao") |> _assert_eq ([ 3448433i32 ], [ 3448439i32; 3448433i32 ])
+
+///> rust
+:# nothing_matches_an_empty_or_unknown_query_and_an_invalid_id_never_enters =
+    := n : i32 = listm::length (fixture ())
+    (found "", found "   ", found "zzz", found "nowhere", n) |> _assert_eq ([], [], [], [], 9i32)
+
+///> rust
+:# index_lines_decode_to_typed_entries_that_the_search_finds =
+    := ~lines =
+        [
+            "{\"key\":\"lodz\",\"id\":3093133,\"people\":768755,\"country\":\"PL\",\"admin\":\"Łódź Voivodeship\"}"
+            "{\"key\":\"brasov\",\"id\":683844,\"people\":253200,\"country\":\"RO\",\"admin\":\"Brașov\"}"
+            "{\"key\":\"nowhere\",\"id\":0,\"people\":5,\"country\":\"XX\",\"admin\":\"None\"}"
+        ]
+    := es = entries_of_index_lines lines
+    := n : i32 = listm::length es
+    (found_in es "Łódź", found_in es "BRASOV", found_in es "nowhere", n) |> _assert_eq ([ 3093133i32 ], [ 683844i32 ], [], 2i32)

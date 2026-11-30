@@ -1,0 +1,166 @@
+///- --package .
+:# global_slow static =
+    :< testing
+
+:< sm'_operators
+:< global_school
+
+:! !! tau_days = f64
+
+:! !! damping = f64
+
+:= tau_of (days : f64) : option tau_days = ? days >= 0.0 && days <= 366.0 ?> Some (tau_days days) |: None
+
+:= tau_value ((tau_days t) : tau_days) : f64 = t
+
+:= mean_speed (b : body) : f64 =
+    ?= b ?|
+    | BodySun => 0.9856
+    | BodyMoon => 13.1764
+    | BodyMercury => 1.3833
+    | BodyVenus => 1.2
+    | BodyMars => 0.524
+    | BodyJupiter => 0.0831
+    | BodySaturn => 0.0335
+    | BodyRahu => 0.0529
+    | BodyKetu => 0.0529
+
+:= radians_per_day (b : body) : f64 = mean_speed b * 3.141592653589793 / 180.0
+
+:= damping_of (t : tau_days) (k : i32) (x : body) (y : body) : damping =
+    := kk = conv k : f64
+    := wx = radians_per_day x
+    := wy = radians_per_day y
+    := tt = tau_value t
+    damping (exp (0.0 - 0.5 * kk * kk * (wx * wx + wy * wy) * tt * tt))
+
+:= damping_value ((damping d) : damping) : f64 = d
+
+:~ ^ damped_sum (t : tau_days) (x : body) (y : body) (cs : list f64) (k : i32) (acc : f64) : f64 =
+    ?= cs ?|
+    | c :: rest => damped_sum t x y rest (k + 1i32) (acc + c * damping_value (damping_of t k x y))
+    | [] => acc
+
+:= slow_score (t : tau_days) (harmonics : i32) (ca : chart_positions) (cb : chart_positions) : f64 =
+    := total, count =
+        dyn (all_pairs ())
+        |> listm::fold (\ (acc : f64 * i32) (pair : body * body) =>
+            := sum, n = acc
+            := x, y = pair
+            := cs = cross_cosines x y harmonics ca cb
+            sum + damped_sum t x y cs 1i32 0.0, n + listm::length cs) (0.0, 0i32)
+    ? count > 0i32 ?> total / (conv count : f64) |: 0.0
+
+:= damping_at (days : f64) (k : i32) (x : body) (y : body) : f64 =
+    tau_of days |> optionm::map (\ (t : tau_days) => damping_value (damping_of t k x y)) |> optionm'::default_value (0.0 - 1.0)
+
+:! !! slow_interval = { low : f64; high : f64 }
+
+:= slow_low ((slow_interval s) : slow_interval) : f64 = s::low
+
+:= slow_high ((slow_interval s) : slow_interval) : f64 = s::high
+
+:~ ^ widen_terms (acc : list (f64 * f64)) (cs : list f64) : list (f64 * f64) =
+    ?= acc ?|
+    | bound :: rest =>
+        ?= cs ?|
+        | c :: more =>
+            := lo, hi = bound
+            := new_lo = ? c < lo ?> c |: lo
+            := new_hi = ? c > hi ?> c |: hi
+            (new_lo, new_hi) :: widen_terms rest more
+        | [] => []
+    | [] => []
+
+:~ ^ fresh_bounds (n : i32) (acc : list (f64 * f64)) : list (f64 * f64) = ? n <= 0i32 ?> acc |: fresh_bounds (n - 1i32) ((2.0, 0.0 - 2.0) :: acc)
+
+:= pair_bounds (a : day_charts) (b : day_charts) (harmonics : i32) (x : body) (y : body) : list (f64 * f64) =
+    charts_in a
+    |> listm::fold (\ (acc : list (f64 * f64)) (ca : chart_positions) =>
+        charts_in b |> listm::fold (\ (inner : list (f64 * f64)) (cb : chart_positions) => widen_terms inner (cross_cosines x y harmonics ca cb)) acc)
+        (fresh_bounds harmonics [])
+
+:= rad_of (degrees : f64) : f64 = degrees * 3.141592653589793 / 180.0
+
+:~ ^ damped_bounds (t : tau_days) (x : body) (y : body) (gap : f64) (bounds : list (f64 * f64)) (k : i32) (acc : f64 * f64) : f64 * f64 =
+    ?= bounds ?|
+    | bound :: rest =>
+        := lo, hi = bound
+        := d = damping_value (damping_of t k x y)
+        := slack = d * (conv k : f64) * gap
+        := low = ? d * lo - slack < 0.0 - d ?> 0.0 - d |: d * lo - slack
+        := high = ? d * hi + slack > d ?> d |: d * hi + slack
+        := sum_low, sum_high = acc
+        damped_bounds t x y gap rest (k + 1i32) (sum_low + low, sum_high + high)
+    | [] => acc
+
+:= slow_certified (t : tau_days) (harmonics : i32) (a : day_charts) (b : day_charts) : slow_interval =
+    := total_low, total_high, count =
+        dyn (all_pairs ())
+        |> listm::fold (\ (acc : f64 * f64 * i32) (pair : body * body) =>
+            := sl, sh, n = acc
+            := x, y = pair
+            := gap = rad_of (speed_value (peak_speed_of x)) * step_of a * 0.5 + rad_of (speed_value (peak_speed_of y)) * step_of b * 0.5
+            := lo, hi = damped_bounds t x y gap (pair_bounds a b harmonics x y) 1i32 (0.0, 0.0)
+            sl + lo, sh + hi, n + harmonics) (0.0, 0.0, 0i32)
+    := c = ? count > 0i32 ?> conv count : f64 |: 1.0
+    slow_interval { low = total_low / c; high = total_high / c }
+
+:= sampled_inside (t : tau_days) (a : day_charts) (b : day_charts) (s : slow_interval) : bool =
+    charts_in a
+    |> listm::fold (\ (ok : bool) (ca : chart_positions) =>
+        charts_in b |> listm::fold (\ (inner : bool) (cb : chart_positions) => := v = slow_score t 12i32 ca cb in inner && slow_low s <= v && v <= slow_high s) ok) !+
+
+///> rust
+:# with_no_time_spread_every_term_keeps_its_full_weight =
+    (damping_at 0.0 1i32 BodyMoon BodyMoon, damping_at 0.0 12i32 BodySun BodySaturn) |> _assert_eq (1.0, 1.0)
+
+///> rust
+:# over_one_sidereal_month_a_chandra_term_is_damped_away_and_a_shani_term_survives =
+    := fast = damping_at 27.3217 1i32 BodyMoon BodySaturn
+    := slow = damping_at 7.0 1i32 BodySaturn BodySaturn
+    (fast < 0.01, slow > 0.999) |> _assert_eq (!+, !+)
+
+///> rust
+:# higher_harmonics_are_damped_more_than_the_fundamental =
+    (damping_at 7.0 3i32 BodySun BodyVenus < damping_at 7.0 1i32 BodySun BodyVenus) |> _assert_eq !+
+
+///> rust
+:# a_negative_or_over_a_year_spread_is_not_a_tau =
+    (tau_of (0.0 - 1.0) |> optionm::map tau_value, tau_of 400.0 |> optionm::map tau_value) |> _assert_eq (None, None)
+
+///> rust
+:# a_bare_float_is_not_a_tau fails "(tau_days : *)" =
+    damping_of 7.0 1i32 BodySun BodySun |> ignore
+
+///> rust
+:# the_certified_slow_interval_holds_every_sampled_slow_score_of_both_days =
+    ?= tau_of 7.0 ?|
+    | Some t =>
+        ?= day_of_moons [ 0.0; 20.0; 40.0 ] ?|
+        | Some wide =>
+            ?= day_of_moons [ 0.0; 0.0 ] ?|
+            | Some fixed => sampled_inside t wide fixed (slow_certified t 12i32 wide fixed) |> _assert_eq !+
+            | None => failwith "charts make days"
+        | None => failwith "charts make days"
+    | None => failwith "seven days is a tau"
+
+///> rust
+:# the_slow_interval_is_narrower_than_the_global_certified_interval_on_the_same_days =
+    ?= tau_of 7.0 ?|
+    | Some t =>
+        ?= day_of_moons [ 0.0; 20.0; 40.0 ] ?|
+        | Some wide =>
+            ?= day_of_moons [ 0.0; 0.0 ] ?|
+            | Some fixed =>
+                := slow = slow_certified t 12i32 wide fixed
+                ?= certified_score wide fixed 12i32 ?|
+                | Some g => (slow_high slow - slow_low slow < score_high g - score_low g) |> _assert_eq !+
+                | None => failwith "the global school certifies these days"
+            | None => failwith "charts make days"
+        | None => failwith "charts make days"
+    | None => failwith "seven days is a tau"
+
+///> rust
+:# a_bare_pair_is_not_a_slow_interval fails "(slow_interval : *)" =
+    slow_low (0.0, 1.0) |> ignore

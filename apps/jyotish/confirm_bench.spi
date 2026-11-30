@@ -1,0 +1,100 @@
+///- --package .
+:# confirm_bench static =
+    :< testing
+
+:< sm'_operators
+:< spk_daf
+:< spk_file
+:< global_school
+:< moon_span
+:< koota
+:< bench_pair
+:< couple_rows
+
+:= year_of_jd (jd : f64) : i32 =
+    := z = math::floor (jd + 0.5)
+    := alpha = math::floor ((z - 1867216.25) / 36524.25)
+    := a = z + 1.0 + alpha - math::floor (alpha / 4.0)
+    := b = a + 1524.0
+    := c = math::floor ((b - 122.1) / 365.25)
+    := d = math::floor (365.25 * c)
+    := e = math::floor ((b - d) / 30.6001)
+    := month = ? e < 14.0 ?> e - 1.0 |: e - 13.0
+    conv (? month > 2.0 ?> c - 4716.0 |: c - 4715.0)
+
+:= ending_text (e : ending) : string =
+    ?= e ?|
+    | Divorce => "divorce"
+    | Death => "death"
+    | Ongoing => "none"
+    | UnknownEnding => "other"
+
+:= padas_text (s : place_set) : string =
+    places_in s |> listm::fold (\ (acc : string) (p : pada_index) => := n = pada_in p in ? acc = "" ?> "" ++#? n |: acc ++# "," ++#? n) ""
+
+:= bounds (g : guna_interval) : string = "\t" ++#? interval_low g ++# "\t" ++#? interval_high g
+
+:= confirm_line (ids : string) (years : i32 * i32) (e : ending) (b : day_charts) (g : day_charts) : option string =
+    := by, gy = years
+    moon_places b
+    |> optionm::bind (\ (bp : place_set) =>
+        moon_places g
+        |> optionm::bind (\ (gp : place_set) =>
+            certified_score b g 12i32
+            |> optionm::map (\ (s : score_interval) =>
+                := p = scores_with bp gp s
+                := gl = global_of p
+                := head = ids ++# "\t" ++#? by ++# "\t" ++#? gy ++# "\t" ++# ending_text e
+                := schools = bounds (rules_of p) ++# bounds (classical_of p) ++# bounds (simplified_of p)
+                head ++# schools ++# "\t" ++#? score_low gl ++# "\t" ++#? score_high gl ++# "\t" ++# padas_text bp ++# "\t" ++# padas_text gp)))
+
+:= confirm_row (d : daf_bytes) (line : string) : option string =
+    := f : array string = sm'::split "\t" line |> array
+    ?= couple_of line ?|
+    | Some c =>
+        ? not (is_confirmatory c)
+        ?> None
+        |:
+            ?= roles_of c ?|
+            | Some r =>
+                := bride, groom = r
+                := years = year_of_jd (midnight_of bride), year_of_jd (midnight_of groom)
+                := ids = field f 0i32 ++# "\t" ++# field f 1i32
+                := day_of = dyn (\ (x : civil_date) => day_from_civil d x None)
+                day_of bride |> optionm::bind (\ (b : day_charts) => day_of groom |> optionm::bind (confirm_line ids years (ending_of (field f 7i32)) b))
+            | None => None
+    | None => None
+
+:= confirmatory_only (line : string) : option string =
+    couple_of line |> optionm::bind (\ (c : couple) => ? is_confirmatory c ?> Some line |: None)
+
+:= main () : i32 =
+    := limit : i32 = env::number_or "LIMIT" 100i32
+    := offset : i32 = env::number_or "OFFSET" 0i32
+    ?= env::try_get_environment_variable "SPIRAL_DE440S" |> optionm::bind ephemeris_at ?|
+    | Some d =>
+        := rows : array string = sm'::split "\n" (file_system::read_all_text (env::get_environment_variable "PREPARED")) |> array
+        := conf : array string = rows |> am'::choose confirmatory_only
+        := count : i32 = am'::length conf
+        := start = ? offset < count ?> offset |: count
+        := n = ? limit < count - start ?> limit |: count - start
+        := chosen : array string = arraym::init (dyn n) (\ (i : i32) => am'::index (start + i) conf)
+        := lines : array string = chosen |> am'::choose (confirm_row d)
+        file_system::write_all_text (env::get_environment_variable "OUT") (lines |> sm'::join' "\n")
+        console::write_line ("CONFIRM split=confirmatory parsed=" ++#? count ++# " scored=" ++#? am'::length lines ++# " offset=" ++#? start ++# " limit=" ++#? limit)
+        0i32
+    | None =>
+        console::write_line "SPIRAL_DE440S must name a readable de440s.bsp"
+        1i32
+
+///> rust
+:# julian_days_give_their_gregorian_year_across_the_window =
+    [ 2451544.5; 2396758.5; 2469807.5; 2451910.4 ] |> listm::map year_of_jd |> _assert_eq [ 2000i32; 1850i32; 2050i32; 2000i32 ]
+
+///> rust
+:# endings_print_as_the_prepared_column_reads_them =
+    [ Divorce; Death; Ongoing; UnknownEnding ] |> listm::map ending_text |> _assert_eq [ "divorce"; "death"; "none"; "other" ]
+
+///> rust
+:# a_dev_row_is_not_scored_by_the_confirmatory_bench =
+    confirmatory_only "Q1\tQ2\t1900-01-01\t1901-01-01\tF\tM\tdev\tnone" |> _assert_eq None

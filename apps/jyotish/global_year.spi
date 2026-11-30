@@ -1,0 +1,70 @@
+///- --package .
+:# global_year static =
+    :< testing
+
+:< sm'_operators
+:< spk_daf
+:< spk_file
+:< global_school
+
+:= daily_count (w : day_window) : i32 = conv (math::ceil (window_last w - window_first w)) + 1i32
+
+:= daily_step (w : day_window) : f64 = (window_last w - window_first w) / (conv (daily_count w - 1i32) : f64)
+
+:= year_from_file (d : daf_bytes) (y : civil_year) : option day_charts =
+    := w = year_window y
+    day_from_file d (window_first w) (daily_step w) (daily_count w)
+
+:= year_score (d : daf_bytes) (a : civil_year) (b : civil_year) (harmonics : i32) : option score_interval =
+    year_from_file d a
+    |> optionm::bind (\ (ya : day_charts) => year_from_file d b |> optionm::bind (\ (yb : day_charts) => certified_score ya yb harmonics))
+
+:= days_in_year (y : civil_year) : i32 =
+    conv (julian_midnight (year_number y + 1i32) 1i32 1i32 - julian_midnight (year_number y) 1i32 1i32)
+
+:= day_held (y : civil_year) (k : i32) : i32 =
+    ?= civil_date_of (julian_midnight (year_number y) 1i32 1i32 + (conv k : f64)) ?|
+    | Some c => ? window_holds (year_window y) (window_of c None) ?> 1i32 |: 0i32
+    | None => 0i32
+
+:= days_held (y : civil_year) : i32 =
+    := marks : array i32 = arraym::init (dyn (days_in_year y)) (day_held y)
+    marks |> arraym::fold (\ (n : i32) (x : i32) => n + x) 0i32
+
+:= held_and_counted (year : i32) : option (i32 * i32) =
+    civil_year_of year |> optionm::map (\ (y : civil_year) => days_held y, days_in_year y)
+
+///> rust
+:# the_year_window_holds_the_no_zone_window_of_every_day_of_a_common_and_a_leap_year =
+    (held_and_counted 1975i32, held_and_counted 2000i32) |> _assert_eq (Some (365i32, 365i32), Some (366i32, 366i32))
+
+///> rust
+:# daily_samples_never_step_more_than_one_day_across_the_year_window =
+    ?= civil_year_of 1975i32 ?|
+    | Some y =>
+        := w = year_window y
+        (daily_step w <= 1.0, daily_count w) |> _assert_eq (!+, 368i32)
+    | None => failwith "1975 is a civil year"
+
+///> rust
+:# a_year_score_holds_every_sampled_score_of_a_day_inside_both_years =
+    ?= env::try_get_environment_variable "SPIRAL_DE440S" |> optionm::bind ephemeris_at ?|
+    | Some d =>
+        ?= civil_year_of 1975i32 ?|
+        | Some y =>
+            := day = civil_date_of (julian_midnight 1975i32 7i32 2i32) |> optionm::bind (\ (c : civil_date) => day_from_civil d c None)
+            := scores =
+                day
+                |> optionm::bind (\ (one : day_charts) =>
+                    score_bounds one one 12i32
+                    |> optionm::bind (\ (inner : score_interval) => year_score d y y 12i32 |> optionm::map (\ (outer : score_interval) => inner, outer)))
+            ?= scores ?|
+            | Some (inner, outer) =>
+                (score_low outer <= score_low inner && score_high inner <= score_high outer) |> _assert_eq !+
+            | None => failwith "the de440s file covers 1975"
+        | None => failwith "1975 is a civil year"
+    | None => failwith "SPIRAL_DE440S must name a readable de440s.bsp"
+
+///> rust
+:# a_bare_window_is_not_a_civil_year fails "(civil_year : *)" =
+    year_window 1975i32 |> ignore

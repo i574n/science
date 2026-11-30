@@ -1,0 +1,40 @@
+///- --package .
+:# day_prior static =
+    :< testing
+
+:< sm'_operators
+:< spk_daf
+:< spk_file
+:< date_only
+:< moon_span
+
+:= span_length (s : moon_span) : f64 =
+    segments s |> listm::fold (\ (acc : f64) (g : moon_segment) => acc + (segment_until g - segment_from g)) 0.0
+
+:= uniform_hour_guess (s : moon_span) : guess =
+    := total = span_length s
+    := n : f64 = conv (listm::length (segments s) : i32)
+    := weights =
+        segments s
+        |> listm::map (\ (g : moon_segment) =>
+            := share = ? total > 0.0 ?> (segment_until g - segment_from g) / total |: 1.0 / n
+            segment_pada g, share)
+    { prior = Uniform; weights = weights }
+
+///> rust
+:# an_instant_birth_puts_all_weight_on_its_one_pada =
+    ?= pada_index_of 17i32 ?|
+    | Some p => (uniform_hour_guess (instant_span 2451545.0 p))::weights |> _assert_eq [ (17i32, 1.0) ]
+    | None => failwith "17 is a pada"
+
+///> rust
+:# the_uniform_hour_weights_of_a_day_sum_to_one_and_follow_time_not_angle =
+    ?= env::try_get_environment_variable "SPIRAL_DE440S" |> optionm::bind ephemeris_at ?|
+    | Some d =>
+        ?= span_over d 2451544.5 2451545.5 ?|
+        | Some s =>
+            := g = uniform_hour_guess s
+            := total = weight_total g
+            (abs (total - 1.0) < 0.000000001, listm::length g::weights >= 2i32) |> _assert_eq (!+, !+)
+        | None => failwith "the de440s file covers 2000"
+    | None => failwith "SPIRAL_DE440S must name a readable de440s.bsp"

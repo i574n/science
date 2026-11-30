@@ -1,0 +1,14 @@
+///- --package .
+:# zeta_kernel_main static =
+    :< testing
+
+:< sm'_operators
+:< zeta_kernel
+
+:= main () : i32 =
+    ?= sign_changes_between 100.0 1000.0 0.01 ?|
+    | Some c =>
+        console::write_line "KERNEL changes"
+        console::write_line (changes_of c)
+        0i32
+    | None => 1i32

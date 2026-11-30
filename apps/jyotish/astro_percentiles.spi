@@ -1,0 +1,59 @@
+///- --package .
+:# astro_percentiles static =
+    :< testing
+
+:< sm'_operators
+:< astro
+:< spk_daf
+:< spk_file
+:< apparent
+
+:= sample_jd (i : i32) : f64 =
+    := golden = 0.6180339887498949 * (conv i : f64)
+    2396758.5 + (2506331.5 - 2396758.5) * (golden - math::floor golden)
+
+:= gap_or (r : option f64) (mine : f64) : f64 =
+    ?= r ?|
+    | Some v => arc_gap mine v
+    | None => 1000000.0
+
+:= errors_at (d : daf_bytes) (i : i32) : f64 * f64 =
+    := jd = sample_jd i
+    := sun = gap_or (longitude_from_file d 10i32 jd) (sun_at jd)::apparent_longitude
+    := moon = gap_or (longitude_from_file d 301i32 jd) (moon_at jd)::longitude
+    sun, moon
+
+:= sun_part ((s, _) : f64 * f64) : f64 = s
+
+:= moon_part ((_, m) : f64 * f64) : f64 = m
+
+:= percentile (sorted : array f64) (p : f64) : f64 =
+    := n : i32 = am'::length sorted
+    := k : i32 = conv (math::floor (p * (conv (n - 1i32) : f64)))
+    index sorted k
+
+:= summary_line (name : string) (sorted : array f64) : string =
+    name
+    ++# " n=" ++#? (am'::length sorted : i32)
+    ++# " median=" ++#? percentile sorted 0.5
+    ++# " p95=" ++#? percentile sorted 0.95
+    ++# " p99=" ++#? percentile sorted 0.99
+    ++# " max=" ++#? percentile sorted 1.0
+    ++# " arcsec"
+
+:= main () : i32 =
+    := n : i32 = env::number_or "SAMPLES" 10000i32
+    ?= env::try_get_environment_variable "SPIRAL_DE440S" |> optionm::bind ephemeris_at ?|
+    | Some d =>
+        := pairs : array (f64 * f64) = arraym::init (dyn n) (errors_at d)
+        := suns = pairs |> arraym::map sun_part |> am'::sort
+        := moons = pairs |> arraym::map moon_part |> am'::sort
+        := sun_line = summary_line "SUN astro.sun_at apparent vs de440s typed pipeline" suns
+        := moon_line = summary_line "MOON astro.moon_at vs de440s typed pipeline" moons
+        := text = sun_line ++# "\n" ++# moon_line ++# "\n"
+        file_system::write_all_text (env::get_environment_variable "OUT") text
+        console::write_line text
+        0i32
+    | None =>
+        console::write_line "SPIRAL_DE440S must name a readable de440s.bsp"
+        1i32

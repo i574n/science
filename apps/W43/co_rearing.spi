@@ -1,0 +1,90 @@
+///- --package .
+:# co_rearing static =
+    :< testing
+
+:< sm'_operators
+
+:| rearing_scale =
+    | Household
+    | Court
+    | Town
+    | Region
+
+:= scale_rank (s : rearing_scale) : i32 =
+    ?= s ?|
+    | Household => 0i32
+    | Court => 1i32
+    | Town => 2i32
+    | Region => 3i32
+
+:| proxy =
+    | SharedParent
+    | CousinsBornInOnePlace
+    | SameSmallTown : i32
+    | SameRegion
+
+:= proxy_scale (p : proxy) : rearing_scale =
+    ?= p ?|
+    | SharedParent => Household
+    | CousinsBornInOnePlace => Court
+    | SameSmallTown _ => Town
+    | SameRegion => Region
+
+:| direction =
+    | Fewer
+    | More
+    | NoClearChange
+
+:= direction_of (z : f64) : direction = ? z <= 0.0 - 1.96 ?> Fewer |? z >= 1.96 ?> More |: NoClearChange
+
+:! !! judgement = { claim_scale : rearing_scale; evidence : proxy; predicted : direction; observed : direction; z : f64 }
+
+:= judge (claim_scale : rearing_scale) (evidence : proxy) (predicted : direction) (z : f64) : option judgement =
+    ? scale_rank (proxy_scale evidence) > scale_rank claim_scale ?> None |: Some (judgement { claim_scale = claim_scale; evidence = evidence; predicted = predicted; observed = direction_of z; z = z })
+
+:| outcome =
+    | Supported
+    | Contradicted
+    | Unsettled
+
+:= same_direction (a : direction) (b : direction) : bool =
+    ?= a, b ?|
+    | Fewer, Fewer => true
+    | More, More => true
+    | NoClearChange, NoClearChange => true
+    | _ => false
+
+:= outcome_of ((judgement j) : judgement) : outcome =
+    ?= j::observed ?|
+    | NoClearChange => Unsettled
+    | _ => ? same_direction j::observed j::predicted ?> Supported |: Contradicted
+
+:= outcome_rank (o : outcome) : i32 =
+    ?= o ?|
+    | Supported => 1i32
+    | Contradicted => 2i32
+    | Unsettled => 0i32
+
+///> rust
+///> gleam
+:# a_town_proxy_cannot_judge_a_household_claim_but_can_judge_a_town_claim =
+    (judge Household (SameSmallTown 20i32) Fewer 5.0 |> optionm::map (\ (j : judgement) => outcome_rank (outcome_of j)), judge Town (SameSmallTown 20i32) Fewer 5.0 |> optionm::map (\ (j : judgement) => outcome_rank (outcome_of j)), judge Household SharedParent Fewer (0.0 - 3.0) |> optionm::map (\ (j : judgement) => outcome_rank (outcome_of j)), judge Court CousinsBornInOnePlace Fewer 0.5 |> optionm::map (\ (j : judgement) => outcome_rank (outcome_of j)))
+    |> _assert_eq (None, Some 2i32, Some 1i32, Some 0i32)
+
+///> rust
+///> gleam
+:# a_finer_proxy_may_judge_a_coarser_claim =
+    (judge Region SharedParent More 2.5 |> optionm::map (\ (j : judgement) => outcome_rank (outcome_of j)), judge Court (SameSmallTown 5i32) Fewer 0.0 |> optionm::map (\ (j : judgement) => outcome_rank (outcome_of j)))
+    |> _assert_eq (Some 1i32, None)
+
+///> rust
+:# a_rearing_scale_is_not_a_proxy fails "Unification" =
+    proxy_scale Household |> ignore
+
+:= town_scale_refutation () : option evidence::refutation_reason = evidence::opposite_direction evidence::Lower 5.00
+
+///> rust
+///> gleam
+:# the_town_scale_westermarck_result_is_an_opposite_direction_refutation =
+    (town_scale_refutation () |> optionm::map (\ (r : evidence::refutation_reason) => evidence::refuted r 1i32 1i32 |> optionm::map evidence::counts_as_evidence |> optionm'::default_value false), evidence::opposite_direction evidence::Higher 5.00 |> optionm::map (\ (_ : evidence::refutation_reason) => true), evidence::no_effect_at_power 0.26 0.9 |> optionm::map (\ (_ : evidence::refutation_reason) => true))
+    |> _assert_eq (Some !+, None, Some !+)

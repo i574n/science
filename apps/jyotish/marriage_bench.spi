@@ -1,0 +1,56 @@
+///- --package .
+:# marriage_bench static =
+    :< testing
+
+:< sm'_operators
+:< spk_daf
+:< spk_file
+:< global_school
+:< koota
+:< bench_pair
+:< couple_rows
+
+:= bounds (g : guna_interval) : string = "\t" ++#? interval_low g ++# "\t" ++#? interval_high g
+
+:= scored_line ((couple fields) : couple) (p : pair_scores) : string =
+    := gl = global_of p
+    := ids = qid_text fields::a ++# "\t" ++# qid_text fields::b
+    := schools = bounds (rules_of p) ++# bounds (classical_of p) ++# bounds (simplified_of p)
+    := kootas = kootas_of p |> listm::fold (\ (acc : string) (g : guna_interval) => acc ++# bounds g) ""
+    ids ++# schools ++# "\t" ++#? score_low gl ++# "\t" ++#? score_high gl ++# kootas
+
+:= score_pair (score : civil_date -> civil_date -> option pair_scores) (c : couple) (r : civil_date * civil_date)
+    : option string
+    =
+    := bride, groom = r
+    score bride groom |> optionm::map (scored_line c)
+
+:= score_couple (score : civil_date -> civil_date -> option pair_scores) (c : couple) : option string =
+    ? is_confirmatory c ?> None |: roles_of c |> optionm::bind (score_pair score c)
+
+:= dev_couple (line : string) : option couple =
+    couple_of line |> optionm::bind (\ (c : couple) => ? is_confirmatory c ?> None |: Some c)
+
+:= prepared_rows () : array string =
+    sm'::split "\n" (file_system::read_all_text (env::get_environment_variable "PREPARED")) |> array
+
+:= main () : i32 =
+    := limit : i32 = env::number_or "LIMIT" 100i32
+    := offset : i32 = env::number_or "OFFSET" 0i32
+    ?= env::try_get_environment_variable "SPIRAL_DE440S" |> optionm::bind ephemeris_at ?|
+    | Some d =>
+        := score = dyn (\ (bride : civil_date) (groom : civil_date) => pair_from_file d bride groom)
+        := dev : array couple = prepared_rows () |> am'::choose dev_couple
+        := dev_count : i32 = am'::length dev
+        := start = ? offset < dev_count ?> offset |: dev_count
+        := n = ? limit < dev_count - start ?> limit |: dev_count - start
+        := chosen : array couple = arraym::init (dyn n) (\ (i : i32) => am'::index (start + i) dev)
+        := lines : array string = chosen |> am'::choose (score_couple score)
+        := scored : i32 = am'::length lines
+        file_system::write_all_text (env::get_environment_variable "OUT") (lines |> sm'::join' "\n")
+        := counts = "BENCH split=dev parsed=" ++#? dev_count ++# " scored=" ++#? scored
+        console::write_line (counts ++# " offset=" ++#? start ++# " limit=" ++#? limit)
+        0i32
+    | None =>
+        console::write_line "SPIRAL_DE440S must name a readable de440s.bsp"
+        1i32

@@ -1,0 +1,36 @@
+///- --package .
+:# panchang_check static =
+    :< testing
+
+:< sm'_operators
+:< spk_daf
+:< spk_file
+:< panchang_exact
+:< oracle
+
+:= gap_of (d : daf_bytes) (r : oracle_end) : f64 =
+    end_gap d (end_limb r) (end_jd0 r) (end_dt r) (end_number_of r) (end_instant r)
+
+:= worst (acc : f64) (g : f64) : f64 = ? g > acc ?> g |: acc
+
+:= report (d : daf_bytes) (s : oracle_source) : i32 =
+    := gaps = dyn (panchang_ends s) |> listm::map (gap_of d)
+    := count : i32 = listm::length gaps
+    := w = gaps |> listm::fold worst 0.0
+    := pass = count = 15i32 && w < 2.0
+    := verdict = ? pass ?> "PASS" |: "FAIL"
+    := counts = "PANCHANG ends=" ++#? count ++# " worst_seconds=" ++#? w
+    console::write_line (counts ++# " oracle=" ++# oracle_job s ++# " " ++# verdict)
+    ? pass ?> 0i32 |: 1i32
+
+:= main () : i32 =
+    ?= env::try_get_environment_variable "SPIRAL_DE440S" |> optionm::bind ephemeris_at ?|
+    | Some d =>
+        ?= panchang_source () ?|
+        | Some s => report d s
+        | None =>
+            console::write_line "the panchang oracle source is malformed"
+            1i32
+    | None =>
+        console::write_line "SPIRAL_DE440S must name a readable de440s.bsp"
+        1i32

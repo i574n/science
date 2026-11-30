@@ -1,0 +1,299 @@
+///- --package .
+:# chart static =
+    :< testing
+
+:< sm'_operators
+:< astro
+:< jyotish
+:< ayanamsa_model
+:< apparent
+:< nodes
+
+:! !! universal_time = f64
+
+:! !! delta_t = f64
+
+:! !! place = { latitude : f64; longitude : f64 }
+
+:! !! apparent_sidereal_time = f64
+
+:! !! armc = f64
+
+:! !! lagna = tropical_longitude
+
+:! !! midheaven = tropical_longitude
+
+:! !! whole_sign_house = { number : i32; rashi : i32 }
+
+:= universal_time_of (jd : f64) : universal_time = universal_time jd
+
+:= delta_t_of (seconds : f64) : option delta_t = ? abs seconds < 100000.0 ?> Some (delta_t seconds) |: None
+
+:= place_of (latitude : f64) (longitude : f64) : option place =
+    ? abs latitude < 66.5 && longitude >= 0.0 - 180.0 && longitude <= 180.0
+    ?> Some (place { latitude = latitude; longitude = longitude })
+    |: None
+
+:! !! terrestrial_time = f64
+
+:= terrestrial_of ((universal_time u) : universal_time) ((delta_t d) : delta_t) : terrestrial_time = terrestrial_time (u + d / 86400.0)
+
+:= terrestrial_value ((terrestrial_time t) : terrestrial_time) : f64 = t
+
+:= universal_value ((universal_time u) : universal_time) : f64 = u
+
+:= terrestrial_jd (u : universal_time) (d : delta_t) : f64 = terrestrial_value (terrestrial_of u d)
+
+:= earth_rotation_angle ((universal_time u) : universal_time) : f64 =
+    := days = u - 2451545.0
+    rad (360.0 * wrap (0.779057273264 + 1.00273781191135448 * days) 1.0)
+
+:= sidereal_time_at (u : universal_time) (d : delta_t) : apparent_sidereal_time =
+    := jd = terrestrial_jd u d
+    := t = centuries jd
+    := higher = 1.3915817 + (-0.00000044 + (-0.000029956 - 0.0000000368 * t) * t) * t
+    := polynomial = 0.014506 + (4612.156534 + higher * t) * t
+    apparent_sidereal_time (earth_rotation_angle u + arcsec polynomial + equation_of_equinoxes jd)
+
+:= armc_of ((apparent_sidereal_time g) : apparent_sidereal_time) ((place p) : place) : armc =
+    armc (wrap (deg g + p::longitude) 360.0)
+
+:= lagna_of ((armc a) : armc) ((place p) : place) (eps : f64) : lagna =
+    := r = rad a
+    := f = rad p::latitude
+    := y = cos r
+    := x = 0.0 - (sin r * cos eps + sin f / cos f * sin eps)
+    lagna (tropical_longitude (wrap (deg (math::atan2 y x)) 360.0))
+
+:= midheaven_of ((armc a) : armc) (eps : f64) : midheaven =
+    := r = rad a
+    midheaven (tropical_longitude (wrap (deg (math::atan2 (sin r) (cos r * cos eps))) 360.0))
+
+:= chart_angles (u : universal_time) (d : delta_t) (p : place) : lagna * midheaven =
+    := a = armc_of (sidereal_time_at u d) p
+    := eps = true_obliquity_at (terrestrial_jd u d)
+    lagna_of a p eps, midheaven_of a eps
+
+:= lagna_value ((lagna l) : lagna) : f64 = tropical_value l
+
+:= midheaven_value ((midheaven m) : midheaven) : f64 = tropical_value m
+
+:= whole_sign_houses (sidereal_lagna : sidereal_longitude) : list whole_sign_house =
+    := first : i32 = conv (math::floor (wrap (sidereal_value sidereal_lagna) 360.0 / 30.0))
+    listm::init 12i32 (\ (k : i32) => whole_sign_house { number = k + 1i32; rashi = (first + k) % 12i32 + 1i32 })
+
+:= house_rashi ((whole_sign_house h) : whole_sign_house) : i32 = h::rashi
+
+:= armc_value ((armc a) : armc) : f64 = a
+
+:= sidereal_lagna (u : universal_time) (d : delta_t) (p : place) : sidereal_longitude =
+    := l, _ = chart_angles u d p
+    sidereal_of_date (true_ayanamsa_at (terrestrial_jd u d)) (tropical_longitude (lagna_value l))
+
+:= iau_era_inputs () : list (f64 * f64 * f64 * f64) =
+    [
+        (2449695.4332369394, -56.1981416131, 61.6269921549, 60.734938)
+        (2420939.276962214, -25.0386416989, 50.1769295407, 18.730715)
+        (2461206.654997032, -24.6490483545, -33.0735432787, 68.847481)
+        (2433019.1179682245, 34.5978356555, 12.9337101804, 28.671367)
+        (2441931.1714190203, -15.4409692845, -2.3890279228, 44.138599)
+        (2420496.855904109, 27.1592476097, 76.3106483092, 17.485557)
+        (2444106.074997759, 3.0972016148, -86.3093688107, 50.205041)
+        (2445443.414658574, -56.6243244615, -14.7700631467, 53.214837)
+        (2428262.2574547636, -43.7438319223, 157.5469698321, 24.071226)
+        (2439988.9635221623, 46.5773113004, 100.8172992407, 38.611693)
+        (2460350.1522101974, -19.4176041459, 37.8939130216, 69.089842)
+        (2424957.485577069, 17.5134646308, -165.5639956021, 24.232443)
+        (2429708.7530490328, 45.1469918100, -149.7958282291, 24.502904)
+        (2461907.650521174, -26.5369751760, 32.7580164484, 68.888032)
+        (2456629.3614062434, -12.2430923805, 22.8316308782, 67.251209)
+        (2468573.5167215667, -47.5947911151, -74.3357270107, 73.611111)
+        (2427909.3691890496, 34.4088932833, -89.0894905957, 24.142811)
+        (2457480.2805423485, 25.1886808336, -120.0319373886, 68.228875)
+        (2426189.607105734, -16.9069554513, 107.6245989997, 24.422872)
+        (2455379.9897225713, -8.3142140685, -80.9627641763, 66.198583)
+        (2422454.8386890856, -12.3115201770, 144.8048927759, 21.837488)
+        (2459434.4766465463, 31.4953233702, 41.2031454954, 69.326736)
+        (2443935.6459103534, -42.8106451360, -17.5866618788, 49.754753)
+        (2421717.6250629844, -47.6132421476, 137.6318659958, 20.519201)
+        (2460915.30494941, 38.8011553384, -14.4527189917, 68.935285)
+        (2452631.641696545, 3.7202249384, -156.0592340127, 64.470071)
+        (2417154.3309914162, -17.6881269895, 9.8300567566, 6.058670)
+        (2454624.282622048, -57.8626150988, 168.2556110460, 65.596255)
+    ]
+
+:= iau_era_swiss () : list (f64 * f64 * f64 * f64 * f64) =
+    [
+        (115.0352316527, 240.7311362888, 113.1961174803, 216.9415931103, 210.0000000000)
+        (143.8976212749, 246.3013525910, 141.5173195384, 223.6105808362, 210.0000000000)
+        (286.1726742036, 14.6735947015, 284.9001108781, 350.4449516009, 330.0000000000)
+        (75.8740921738, 168.1600603157, 76.9993084818, 145.0137026983, 120.0000000000)
+        (223.9421844698, 316.0352011570, 226.4094031984, 292.5408419506, 270.0000000000)
+        (302.3778927550, 43.1830181973, 300.1864738176, 20.5106730950, 0.0000000000)
+        (88.9923570616, 178.9269206514, 89.0754926249, 155.3557158825, 150.0000000000)
+        (160.9515327031, 287.8526961218, 159.3769484986, 264.2339793189, 240.0000000000)
+        (262.1219003384, 353.9330786713, 262.7652699442, 330.9616623386, 330.0000000000)
+        (137.9674278348, 215.6732104602, 135.5040954396, 192.2598063911, 180.0000000000)
+        (51.9243382256, 133.3432803725, 54.2924551052, 109.1504641428, 90.0000000000)
+        (3.7867887608, 100.5679825898, 4.1265395760, 77.7322215014, 60.0000000000)
+        (118.9250508288, 201.9040698578, 116.8840788140, 178.8801161058, 150.0000000000)
+        (321.3291362829, 45.3257648400, 318.9024777844, 21.0683289532, 0.0000000000)
+        (44.7882685516, 128.2788647219, 47.2522850669, 104.2247640556, 90.0000000000)
+        (256.2613443938, 349.8511189096, 257.3566108134, 325.3383725255, 300.0000000000)
+        (67.8857731413, 161.4598089569, 69.5551041565, 138.5025668276, 120.0000000000)
+        (351.5167545338, 92.9921077540, 350.7667003233, 68.9088954923, 60.0000000000)
+        (95.1655697070, 186.4796971339, 94.7409456452, 163.5940503030, 150.0000000000)
+        (15.7498904644, 101.2196177738, 17.0869203952, 77.2110678118, 60.0000000000)
+        (134.5559182704, 231.0625592552, 132.0918366583, 208.3146476016, 180.0000000000)
+        (349.4947508348, 94.4438370917, 348.5739334148, 70.2889822353, 60.0000000000)
+        (195.2611763489, 302.3044703391, 196.5614649396, 278.7391742537, 270.0000000000)
+        (43.8460512749, 105.4628763708, 46.3147563717, 82.7418289071, 60.0000000000)
+        (251.6070944080, 330.1929900078, 253.0340369523, 305.9764195346, 300.0000000000)
+        (346.4537126506, 78.9963369393, 345.2861405194, 55.1019988756, 30.0000000000)
+        (352.3728739994, 75.9156907891, 351.6954452934, 53.3766361697, 30.0000000000)
+        (345.5495681435, 48.3204405201, 344.3113632143, 24.3427512742, 0.0000000000)
+    ]
+
+:= long_term_inputs () : list (f64 * f64 * f64 * f64) =
+    [
+        (2484823.8688294603, 42.4230242421, -38.2484059831, 89.228568)
+        (2472838.083254889, -17.7927580740, 36.8385046595, 77.100130)
+        (2487502.988706754, 33.8601676697, -25.0319487341, 92.469595)
+        (2475890.8180973963, 25.0800638135, -179.7923447346, 79.847526)
+        (2475073.010337618, -46.0831980632, 57.8355916906, 79.090092)
+        (2487499.826446769, -34.5888326575, 42.4206336382, 92.465645)
+        (2481681.2433238025, -13.7956101114, -171.0725584402, 85.687026)
+        (2484530.466195905, 2.3372942121, -130.2092319701, 88.886238)
+        (2473610.5936786146, 39.6621622893, -166.4627487980, 77.774938)
+        (2485814.5867626257, -58.3588613016, -158.1814389891, 90.402712)
+        (2473985.756872762, -38.0398753639, 49.0391647926, 78.107580)
+        (2483390.347397854, -28.5162517551, -83.4311036728, 87.579068)
+    ]
+
+:= long_term_swiss () : list (f64 * f64 * f64 * f64 * f64) =
+    [
+        (236.2189720472, 305.6876966030, 238.4572654637, 280.5587070945, 270.0000000000)
+        (94.7374098914, 185.9925033296, 94.3482812838, 161.3258253524, 150.0000000000)
+        (53.2581547867, 149.1634340523, 55.5901028398, 123.9326010260, 120.0000000000)
+        (271.5789452430, 2.1584186058, 271.4488031205, 337.3651625737, 330.0000000000)
+        (132.3414481803, 248.5096501612, 129.8990076950, 223.7496829981, 210.0000000000)
+        (59.1801962037, 135.0817715036, 61.3035791965, 109.8511389213, 90.0000000000)
+        (20.6954679709, 103.6178723262, 22.3783469286, 78.6055240560, 60.0000000000)
+        (70.1191705691, 158.8523542453, 71.6435092123, 133.7338880462, 120.0000000000)
+        (116.6132925910, 201.2821989292, 114.6895593304, 176.5840924770, 150.0000000000)
+        (271.2369766582, 0.7915235645, 271.1350436588, 335.6283805527, 330.0000000000)
+        (40.6451525117, 110.6858030881, 43.0956724271, 85.9717812827, 60.0000000000)
+        (30.3791840668, 106.0396677622, 32.5733276264, 80.9601408561, 60.0000000000)
+    ]
+
+:= start_chart () : i32 * f64 * f64 * f64 * f64 * i32 = 0i32, 0.0, 0.0, 0.0, 0.0, 0i32
+
+:~ ^ worst_chart
+    (inputs : list (f64 * f64 * f64 * f64)) (swiss : list (f64 * f64 * f64 * f64 * f64))
+    (acc : i32 * f64 * f64 * f64 * f64 * i32)
+    : i32 * f64 * f64 * f64 * f64 * i32
+    =
+    ?= inputs ?|
+    | [] => acc
+    | row :: rest =>
+        ?= swiss ?|
+        | [] => acc
+        | expected :: later =>
+            := jd, lat, lon, dt = row
+            := s_armc, s_asc, s_mc, s_sid, s_cusp = expected
+            := n, wa, wl, wm, ws, houses = acc
+            ?= place_of lat lon ?|
+            | Some p =>
+                ?= delta_t_of dt ?|
+                | Some d =>
+                    := u = universal_time_of jd
+                    := a = armc_of (sidereal_time_at u d) p
+                    := l, m = chart_angles u d p
+                    := s = sidereal_lagna u d p
+                    := first =
+                        ?= whole_sign_houses s ?|
+                        | h :: _ => house_rashi h
+                        | [] => 0i32
+                    := cusp_rashi : i32 = conv (math::floor (s_cusp / 30.0)) + 1i32
+                    := keep = \ (g : f64) (w : f64) => ? g > w ?> g |: w
+                    worst_chart rest later
+                        (
+                            n + 1i32,
+                            keep (arc_gap (armc_value a) s_armc) wa,
+                            keep (arc_gap (lagna_value l) s_asc) wl,
+                            keep (arc_gap (midheaven_value m) s_mc) wm,
+                            keep (arc_gap (sidereal_value s) s_sid) ws,
+                            houses + (? first = cusp_rashi ?> 1i32 |: 0i32)
+                        )
+                | None => worst_chart rest later acc
+            | None => worst_chart rest later acc
+
+///> rust
+:# from_1850_to_2050_the_iau_2006_lagna_matches_swiss_ephemeris_within_a_hundredth_of_an_arcsecond =
+    := n, wa, wl, wm, ws, houses = worst_chart (iau_era_inputs ()) (iau_era_swiss ()) (start_chart ())
+    (n, milli_over 0.01 wa, milli_over 0.01 wl, milli_over 0.01 wm, milli_over 0.01 ws, houses)
+    |> _assert_eq (28i32, 0i32, 0i32, 0i32, 0i32, 28i32)
+
+///> rust
+:# after_2050_swiss_ephemeris_leaves_iau_2006_sidereal_time_by_under_three_arcseconds =
+    := n, wa, wl, _, _, _ = worst_chart (long_term_inputs ()) (long_term_swiss ()) (start_chart ())
+    (n, wa > 1.0, milli_over 3.0 wl) |> _assert_eq (12i32, !+, 0i32)
+
+///> rust
+:# a_place_past_the_polar_circle_is_refused =
+    (place_of 70.0 10.0 |> optionm::map (\ (_ : place) => 1i32)) |> _assert_eq None
+
+///> rust
+:# a_lagna_is_not_a_midheaven fails "(midheaven : *)" =
+    := u = universal_time_of 2451545.0
+    ?= place_of 10.0 20.0 ?|
+    | Some p =>
+        ?= delta_t_of 64.0 ?|
+        | Some d =>
+            := l, _ = chart_angles u d p
+            midheaven_value l |> ignore
+        | None => ()
+    | None => ()
+
+:! !! rashi_sign = i32
+
+:= rashi_of_number (n : i32) : option rashi_sign = ? n >= 1i32 && n <= 12i32 ?> Some (rashi_sign n) |: None
+
+:= rashi_wrapped (n : i32) : rashi_sign = rashi_sign (((n - 1i32) % 12i32 + 12i32) % 12i32 + 1i32)
+
+:= rashi_number ((rashi_sign n) : rashi_sign) : i32 = n
+
+:! !! lagna_set = list rashi_sign
+
+:~ ^ signs_up_to (k : i32) (acc : list i32) : list i32 = ? k <= 0i32 ?> acc |: signs_up_to (k - 1i32) (k :: acc)
+
+:= day_only_lagna () : lagna_set = lagna_set (signs_up_to 12i32 [] |> listm::map rashi_wrapped)
+
+:= lagna_of_sign (s : i32) : option lagna_set = rashi_of_number s |> optionm::map (\ (r : rashi_sign) => lagna_set [ r ])
+
+:= lagna_signs ((lagna_set s) : lagna_set) : list rashi_sign = s
+
+:= lagna_numbers (l : lagna_set) : list i32 = lagna_signs l |> listm::map rashi_number
+
+///> rust
+:# without_a_birth_time_the_lagna_of_a_day_is_every_sign_because_the_ascendant_turns_once_a_sidereal_day =
+    := signs = lagna_numbers (day_only_lagna ())
+    := count : i32 = listm::length signs
+    (count, signs) |> _assert_eq (12i32, [ 1i32; 2i32; 3i32; 4i32; 5i32; 6i32; 7i32; 8i32; 9i32; 10i32; 11i32; 12i32 ])
+
+///> rust
+:# a_sign_number_outside_one_to_twelve_is_refused_and_wrapping_lands_inside =
+    (rashi_of_number 13i32 |> optionm::map rashi_number, rashi_of_number 0i32 |> optionm::map rashi_number, rashi_number (rashi_wrapped 13i32), rashi_number (rashi_wrapped 0i32))
+    |> _assert_eq (None, None, 1i32, 12i32)
+
+///> rust
+:# a_bare_number_is_not_a_rashi_sign fails "(rashi_sign : *)" =
+    rashi_number 3i32 |> ignore
+
+///> rust
+:# terrestrial_time_is_universal_time_plus_delta_t_and_only_through_it =
+    (delta_t_of 64.0 |> optionm::map (\ (d : delta_t) => terrestrial_value (terrestrial_of (universal_time_of 2451545.0) d))) |> _assert_eq (Some (2451545.0 + 64.0 / 86400.0))
+
+///> rust
+:# a_bare_julian_date_is_not_a_terrestrial_time fails "(terrestrial_time : *)" =
+    terrestrial_value 2451545.0 |> ignore

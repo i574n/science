@@ -1,0 +1,74 @@
+///- --package .
+:# mbti_divergence static =
+    :< testing
+
+:< sm'_operators
+:< mbti_core
+:< mbti_schools
+:< mbti_blocks
+
+:! !! divergence_table = { letters_agree : i32; stack_positions_agree : i32; mbti_duals_flip_all_letters : i32; socionics_duals_keep_jp : i32 }
+
+:= flip_letter (c : string) : string =
+    ?= c ?|
+    | "E" => "I"
+    | "I" => "E"
+    | "N" => "S"
+    | "S" => "N"
+    | "T" => "F"
+    | "F" => "T"
+    | "J" => "P"
+    | "P" => "J"
+    | other => other
+
+:= complement (name : string) : string =
+    [ 0i32; 1i32; 2i32; 3i32 ] |> listm::fold (\ (acc : string) (k : i32) => acc ++# flip_letter (sm'::substring k 1i32 name)) ""
+
+:= last_letter (code : string) : string = sm'::substring 3i32 1i32 code
+
+:= stack_agreement (t : mbti_type) : i32 =
+    [ 0i32; 1i32; 2i32; 3i32; 4i32; 5i32; 6i32; 7i32 ]
+    |> listm::fold (\ (n : i32) (k : i32) => ? beebe_rank t k = model_a_rank t k ?> n + 1i32 |: n) 0i32
+
+:= mbti_dual_flips_all (t : mbti_type) : bool =
+    ?= dual_of t ?|
+    | Some d => type_name d = complement (type_name t)
+    | None => !-
+
+:= socionics_dual_keeps_jp (t : mbti_type) : bool =
+    ?= dual_of t ?|
+    | Some d =>
+        ?= to_socionics t ?|
+        | Some a =>
+            ?= to_socionics d ?|
+            | Some b => last_letter (socionics_letters a) = last_letter (socionics_letters b)
+            | None => !-
+        | None => !-
+    | None => !-
+
+:= divergence () : divergence_table =
+    divergence_table {
+        letters_agree = count_types letters_agree
+        stack_positions_agree = all_types () |> listm::fold (\ (n : i32) (t : mbti_type) => n + stack_agreement t) 0i32
+        mbti_duals_flip_all_letters = count_types mbti_dual_flips_all
+        socionics_duals_keep_jp = count_types socionics_dual_keeps_jp
+    }
+
+:= table_row ((divergence_table d) : divergence_table) : i32 * i32 * i32 * i32 =
+    d::letters_agree, d::stack_positions_agree, d::mbti_duals_flip_all_letters, d::socionics_duals_keep_jp
+
+///> rust
+:# a_letter_complement_flips_every_mbti_dichotomy =
+    (complement "ENTP", complement "ISFJ") |> _assert_eq ("ISFJ", "ENTP")
+
+///> rust
+:# beebe_and_model_a_name_the_same_function_only_in_the_first_two_positions_of_every_type =
+    (all_types () |> listm::map stack_agreement) |> _assert_eq [ 2i32; 2i32; 2i32; 2i32; 2i32; 2i32; 2i32; 2i32; 2i32; 2i32; 2i32; 2i32; 2i32; 2i32; 2i32; 2i32 ]
+
+///> rust
+:# the_divergence_table_letters_stacks_and_duality_over_all_sixteen_types =
+    table_row (divergence ()) |> _assert_eq (8i32, 32i32, 16i32, 16i32)
+
+///> rust
+:# a_bare_number_is_not_a_divergence_table fails "(divergence_table : *)" =
+    table_row 8i32 |> ignore

@@ -1,0 +1,168 @@
+///- --package .
+:# oracle static =
+    :< testing
+
+:< sm'_operators
+:< spk_daf
+:< spk_file
+:< moon_span
+:< nodes
+:< panchang_exact
+
+:! !! oracle_source = { job : string; sha16 : string; ephemeris : string }
+
+:! !! oracle_end = { source : oracle_source; jd0 : f64; dt : f64; limb : limb; number : i32; at : f64 }
+
+:= source_of (job : string) (sha16 : string) (ephemeris : string) : option oracle_source =
+    ? (sm'::length sha16 : i32) = 16i32 && sm'::starts_with "job-" job
+    ?> Some (oracle_source { job = job; sha16 = sha16; ephemeris = ephemeris })
+    |: None
+
+:= panchang_source () : option oracle_source =
+    source_of "job-1795591422459-science-panchang-oracle-e" "3ffdabfc14e19220" "Swiss Ephemeris 2.10.03 SWIEPH Lahiri"
+
+:= end_row (s : oracle_source) (jd0 : f64) (dt : f64) (l : limb) (number : i32) (at : f64) : oracle_end =
+    oracle_end { source = s; jd0 = jd0; dt = dt; limb = l; number = number; at = at }
+
+:= panchang_ends (s : oracle_source) : list oracle_end =
+    := a = 0.0007964331761513772
+    := b = 0.0007963312116615445
+    := c = 0.0007962962962962962
+    [
+        end_row s 2461345.2708333335 a Tithi 22i32 2461345.890406915
+        end_row s 2461345.2708333335 a Nakshatra 7i32 2461345.5068643233
+        end_row s 2461345.2708333335 a Yoga 22i32 2461345.8815678805
+        end_row s 2461389.2708333335 b Tithi 6i32 2461390.159657264
+        end_row s 2461389.2708333335 b Nakshatra 23i32 2461389.7661069976
+        end_row s 2461389.2708333335 b Yoga 14i32 2461389.838884904
+        end_row s 2461419.2708333335 c Tithi 6i32 2461419.853532659
+        end_row s 2461419.2708333335 c Nakshatra 26i32 2461420.2423896864
+        end_row s 2461419.2708333335 c Yoga 19i32 2461419.994756234
+        end_row s 2461485.2708333335 c Tithi 14i32 2461486.0361254653
+        end_row s 2461485.2708333335 c Nakshatra 11i32 2461486.1924278103
+        end_row s 2461485.2708333335 c Yoga 9i32 2461485.978383152
+        end_row s 2461577.2708333335 c Tithi 17i32 2461577.7122798823
+        end_row s 2461577.2708333335 c Nakshatra 20i32 2461577.4820785457
+        end_row s 2461577.2708333335 c Yoga 25i32 2461577.5985380737
+    ]
+
+:! !! oracle_day = { source : oracle_source; start : f64; padas : list i32; crossings : list f64 }
+
+:= moon_span_source () : option oracle_source =
+    source_of "job-1795579258897-science-moon-span-oracle" "a3b8266772710efc" "Swiss Ephemeris 2.10.03 SWIEPH Lahiri"
+
+:= day_row (s : oracle_source) (start : f64) (padas : list i32) (crossings : list f64) : oracle_day =
+    oracle_day { source = s; start = start; padas = padas; crossings = crossings }
+
+:= moon_span_days (s : oracle_source) : list oracle_day =
+    := cross_2000 = [ 2451544.7678421577; 2451545.044795109; 2451545.3226796156 ]
+    := cross_2010_early = [ 2455392.7744215317; 2455393.0010981904 ]
+    := cross_2010 = listm::append cross_2010_early [ 2455393.2285636663; 2455393.456896701 ]
+    := cross_2024_early = [ 2460378.3815109404; 2460378.601575046; 2460378.8210687404 ]
+    := cross_2024 = listm::append cross_2024_early [ 2460379.040110958; 2460379.258821304 ]
+    [
+        day_row s 2451544.5 [ 58i32; 59i32; 60i32; 61i32 ] cross_2000
+        day_row s 2455392.625 [ 40i32; 41i32; 42i32; 43i32; 44i32 ] cross_2010
+        day_row s 2460378.2708333335 [ 90i32; 91i32; 92i32; 93i32; 94i32; 95i32 ] cross_2024
+    ]
+
+:= day_holds (d : daf_bytes) ((oracle_day o) : oracle_day) : bool = day_matches d o::start o::padas o::crossings
+
+:= all_days_hold (d : daf_bytes) (ok : bool) (o : oracle_day) : bool = ok && day_holds d o
+
+:== node_values = { aya : f64; aya_mean : f64; mean_app : f64; mean_date : f64; true_nd : f64 }
+
+:! !! node_row = { source : oracle_source; jd : f64; values : node_values }
+
+:= nodes_source () : option oracle_source =
+    source_of "job-1795578087135-science-wide-nodes-oracle" "b63f7dde81e9dbb6" "Swiss Ephemeris 2.10.03 SWIEPH"
+
+:= node_from (s : oracle_source) (jd : f64) (a : f64) (m : f64) (am : f64) (md : f64) (t : f64) : node_row =
+    := values = { aya = a; aya_mean = m; mean_app = am; mean_date = md; true_nd = t }
+    node_row { source = s; jd = jd; values = values }
+
+:= node_tuple ((node_row r) : node_row) : f64 * f64 * f64 * f64 * f64 * f64 =
+    := v = r::values
+    r::jd, v::aya, v::aya_mean, v::mean_app, v::mean_date, v::true_nd
+
+:= wide_node_oracle (s : oracle_source) : list node_row =
+    [
+        node_from s 2302007.189451219 18.1395799934 18.1432080858 123.6657909224 123.6694190148 124.0925911477
+        node_from s 2392297.64637431 21.5898774433 21.5920026154 22.4183923212 22.4205174933 22.4395469086
+        node_from s 2408651.377648731 22.2213241476 22.2170618043 236.4305266043 236.4262642610 237.5313740785
+        node_from s 2623831.844743647 30.4528829424 30.4529825177 1.8534144874 1.8535140627 1.5592550149
+        node_from s 2354258.1619976806 20.1429127986 20.1385640500 236.7680506241 236.7637018755 236.9699851562
+        node_from s 2445320.9387490116 23.6142438483 23.6190638417 94.6272803714 94.6321003648 94.2135781651
+        node_from s 2669972.8235059013 32.2173936156 32.2217763098 78.5387071771 78.5430898713 80.2179674162
+        node_from s 2394882.0733441305 21.6947194715 21.6907743192 245.5688566614 245.5649115091 244.8463826032
+        node_from s 2321956.165269274 18.9023678065 18.9048698781 147.2849148556 147.2874169272 148.4306125694
+        node_from s 2352161.100293236 20.0590683735 20.0584574468 347.8122662262 347.8116552995 348.9792949720
+        node_from s 2300903.007200383 18.1015712546 18.1010552001 182.1410555447 182.1405394901 180.8808765274
+        node_from s 2655753.43041519 31.6725127242 31.6765780949 111.5000441160 111.5041094867 112.9168949844
+        node_from s 2586688.691978832 29.0290337951 29.0298265972 168.7047262564 168.7055190585 167.5729045560
+        node_from s 2303586.3946248577 18.2000955061 18.2034962582 40.0404313480 40.0438321001 41.3054529906
+        node_from s 2686541.093172379 32.8615626635 32.8571518025 281.2069759131 281.2025650520 279.6027924535
+        node_from s 2548095.2414088394 27.5477678879 27.5517737152 52.3561341913 52.3601400186 51.9407195314
+        node_from s 2347738.2787403567 19.8924317912 19.8895147283 222.0210212759 222.0181042130 221.1766592364
+        node_from s 2573885.687184384 28.5355028668 28.5394208944 126.6637830298 126.6677010573 125.2886930273
+        node_from s 2627972.9046132467 30.6089983759 30.6116882812 142.5683633908 142.5710532962 141.4529041424
+        node_from s 2309126.8021357637 18.4108469967 18.4150174448 106.6517333307 106.6559037788 107.5186270088
+        node_from s 2635054.756391773 30.8791505608 30.8831178890 127.5603445758 127.5643119040 125.9510605051
+        node_from s 2494803.1575799296 25.5123457393 25.5119186609 354.3655219967 354.3650949183 354.5835891324
+        node_from s 2518979.105439508 26.4352972412 26.4371367003 154.1599253184 154.1617647775 153.9545438360
+        node_from s 2546757.8174459906 27.4966453723 27.5005653022 123.1774565007 123.1813764306 124.7931848040
+    ]
+
+:= oracle_job ((oracle_source s) : oracle_source) : string = s::job
+
+:= oracle_sha16 ((oracle_source s) : oracle_source) : string = s::sha16
+
+:= end_source ((oracle_end e) : oracle_end) : oracle_source = e::source
+
+:= end_limb ((oracle_end e) : oracle_end) : limb = e::limb
+
+:= end_jd0 ((oracle_end e) : oracle_end) : f64 = e::jd0
+
+:= end_dt ((oracle_end e) : oracle_end) : f64 = e::dt
+
+:= end_number_of ((oracle_end e) : oracle_end) : i32 = e::number
+
+:= end_instant ((oracle_end e) : oracle_end) : f64 = e::at
+
+///> rust
+:# the_panchang_oracle_carries_its_job_and_output_hash =
+    ?= panchang_source () ?|
+    | Some s =>
+        := count : i32 = listm::length (panchang_ends s)
+        (count, oracle_sha16 s) |> _assert_eq (15i32, "3ffdabfc14e19220")
+    | None => failwith "the panchang oracle source is well formed"
+
+///> rust
+:# a_hash_that_is_not_sixteen_characters_is_not_a_source =
+    (source_of "job-1" "3ffd" "x" |> optionm::map oracle_job) |> _assert_eq None
+
+///> rust
+:# a_bare_instant_is_not_an_oracle_end fails "(oracle_end : *)" =
+    end_instant 2461345.5 |> ignore
+
+///> rust
+:# the_moon_span_oracle_days_hold_from_de440s_within_two_seconds =
+    ?= env::try_get_environment_variable "SPIRAL_DE440S" |> optionm::bind ephemeris_at ?|
+    | Some d =>
+        := days = moon_span_source () |> optionm::map moon_span_days
+        (days |> optionm::map (\ (ds : list oracle_day) => ds |> listm::fold (all_days_hold d) !+))
+        |> _assert_eq (Some !+)
+    | None => failwith "SPIRAL_DE440S must name a readable de440s.bsp"
+
+///> rust
+:# from_1587_to_2643_the_swiss_mean_node_true_node_and_lahiri_match_the_wide_nodes_oracle_from_the_de440_file =
+    ?= env::try_get_environment_variable "SPIRAL_DE440" |> optionm::bind ephemeris_at ?|
+    | Some d =>
+        ?= nodes_source () ?|
+        | Some s =>
+            := rows = wide_node_oracle s |> listm::map node_tuple
+            := wa, wm, wd, wt, wy = worst_node_gaps SwissEphemeris d rows (0.0, 0.0, 0.0, 0.0, 0.0)
+            (milli_over 0.05 wa, milli_over 0.05 wm, milli_over 0.01 wd, milli_over 1.0 wt, milli_over 0.05 wy)
+            |> _assert_eq (0i32, 0i32, 0i32, 0i32, 0i32)
+        | None => failwith "the nodes oracle source is well formed"
+    | None => failwith "SPIRAL_DE440 must name a readable de440.bsp"

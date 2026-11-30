@@ -1,0 +1,94 @@
+///- --package .
+:# yogini static =
+    :< testing
+
+:< sm'_operators
+:< astro
+:< jyotish
+:< panchang
+
+:| yogini =
+    | Mangala
+    | Pingala
+    | Dhanya
+    | Bhramari
+    | Bhadrika
+    | Ulka
+    | Siddha
+    | Sankata
+
+:! !! yogini_years = f64
+
+:= yogini_years_value ((yogini_years y) : yogini_years) : f64 = y
+
+:= yogini_number (y : yogini) : i32 =
+    ?= y ?|
+    | Mangala => 1i32
+    | Pingala => 2i32
+    | Dhanya => 3i32
+    | Bhramari => 4i32
+    | Bhadrika => 5i32
+    | Ulka => 6i32
+    | Siddha => 7i32
+    | Sankata => 8i32
+
+:= yogini_of_number (n : i32) : yogini =
+    ?= ((n - 1i32) % 8i32 + 8i32) % 8i32 ?|
+    | 0i32 => Mangala
+    | 1i32 => Pingala
+    | 2i32 => Dhanya
+    | 3i32 => Bhramari
+    | 4i32 => Bhadrika
+    | 5i32 => Ulka
+    | 6i32 => Siddha
+    | _ => Sankata
+
+:= yogini_lord (y : yogini) : dasha_lord =
+    ?= y ?|
+    | Mangala => MoonLord
+    | Pingala => SunLord
+    | Dhanya => JupiterLord
+    | Bhramari => MarsLord
+    | Bhadrika => MercuryLord
+    | Ulka => SaturnLord
+    | Siddha => VenusLord
+    | Sankata => RahuLord
+
+:= period_of (y : yogini) : yogini_years = yogini_years (conv (yogini_number y) : f64)
+
+:= yogini_of_nakshatra (nakshatra : i32) : yogini = yogini_of_number ((nakshatra + 3i32) % 8i32)
+
+:= birth_yogini (moon : sidereal_longitude) : yogini * yogini_years =
+    := span = 360.0 / 27.0
+    := position = wrap (sidereal_value moon) 360.0
+    := index : i32 = conv (math::floor (position / span))
+    := y = yogini_of_nakshatra (index + 1i32)
+    := passed = (position - span * (conv index : f64)) / span
+    y, yogini_years ((1.0 - passed) * yogini_years_value (period_of y))
+
+:= yogini_sequence (first : yogini) : list yogini =
+    := start = yogini_number first
+    [ 0i32; 1i32; 2i32; 3i32; 4i32; 5i32; 6i32; 7i32 ] |> listm::map (\ (k : i32) => yogini_of_number (start + k))
+
+///> rust
+:# the_eight_yoginis_run_one_to_eight_years_and_make_a_36_year_cycle =
+    yogini_sequence Mangala |> listm::fold (\ (acc : f64) (y : yogini) => acc + yogini_years_value (period_of y)) 0.0 |> _assert_eq 36.0
+
+///> rust
+:# ashwini_starts_bhramari_and_ardra_starts_mangala_with_their_full_periods =
+    := at = dyn (\ (deg : f64) => := y, b = birth_yogini (sidereal_longitude deg) in yogini_number y, yogini_years_value b > 0.999 * yogini_years_value (period_of y))
+    (at 0.000001, at (5.0 * 360.0 / 27.0 + 0.000001), at (21.0 * 360.0 / 27.0 + 0.000001)) |> _assert_eq ((4i32, !+), (1i32, !+), (1i32, !+))
+
+///> rust
+:# halfway_through_a_nakshatra_half_the_period_remains =
+    := y, b = birth_yogini (sidereal_longitude (0.5 * 360.0 / 27.0))
+    (yogini_number y, abs (yogini_years_value b - 2.0) < 0.000000001) |> _assert_eq (4i32, !+)
+
+///> rust
+:# the_sequence_wraps_after_sankata_and_lords_follow_the_yoginis =
+    (yogini_sequence Sankata |> listm::map yogini_number, [ Mangala; Pingala; Sankata ] |> listm::map (\ (y : yogini) => lord_years (yogini_lord y)))
+    |> _assert_eq ([ 8i32; 1i32; 2i32; 3i32; 4i32; 5i32; 6i32; 7i32 ], [ 10.0; 6.0; 18.0 ])
+
+///> rust
+:# a_bare_float_is_not_yogini_years fails "(yogini_years : *)" =
+    yogini_years_value 1.0 |> ignore

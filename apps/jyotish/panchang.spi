@@ -1,0 +1,156 @@
+///- --package .
+:# panchang static =
+    :< testing
+
+:< sm'_operators
+:< astro
+:< jyotish
+
+:| karana =
+    | Kimstughna
+    | Bava
+    | Balava
+    | Kaulava
+    | Taitila
+    | Gara
+    | Vanija
+    | Vishti
+    | Shakuni
+    | Chatushpada
+    | Naga
+
+:| dasha_lord =
+    | KetuLord
+    | VenusLord
+    | SunLord
+    | MoonLord
+    | MarsLord
+    | RahuLord
+    | JupiterLord
+    | SaturnLord
+    | MercuryLord
+
+:= sun_tropical (jd : f64) : tropical_longitude = tropical_longitude (sun_at jd)::apparent_longitude
+
+:= yoga_of (sun : sidereal_longitude) (moon : sidereal_longitude) : i32 =
+    conv (math::floor (wrap (sidereal_value sun + sidereal_value moon) 360.0 * 27.0 / 360.0)) + 1i32
+
+:= movable (k : i32) : karana =
+    ?= k % 7i32 ?|
+    | 0i32 => Bava
+    | 1i32 => Balava
+    | 2i32 => Kaulava
+    | 3i32 => Taitila
+    | 4i32 => Gara
+    | 5i32 => Vanija
+    | _ => Vishti
+
+:= karana_of_half (k : i32) : karana =
+    ? k = 0i32
+    ?> Kimstughna
+    |? k = 57i32
+    ?> Shakuni
+    |? k = 58i32
+    ?> Chatushpada
+    |? k = 59i32
+    ?> Naga
+    |: movable (k - 1i32)
+
+:= karana_of_elongation (e : f64) : karana = karana_of_half (conv (math::floor (wrap e 360.0 / 6.0)))
+
+:= mean_rahu (jd : f64) : tropical_longitude =
+    := t = (jd - 2451545.0) / 36525.0
+    tropical_longitude (wrap (125.0445479 - 1934.1362891 * t + 0.0020754 * t * t) 360.0)
+
+:= ketu_of (r : tropical_longitude) : tropical_longitude = tropical_longitude (wrap (tropical_value r + 180.0) 360.0)
+
+:= lord_order () : list dasha_lord =
+    [ KetuLord; VenusLord; SunLord; MoonLord; MarsLord; RahuLord; JupiterLord; SaturnLord; MercuryLord ]
+
+:= lord_years (l : dasha_lord) : f64 =
+    ?= l ?|
+    | KetuLord => 7.0
+    | VenusLord => 20.0
+    | SunLord => 6.0
+    | MoonLord => 10.0
+    | MarsLord => 7.0
+    | RahuLord => 18.0
+    | JupiterLord => 16.0
+    | SaturnLord => 19.0
+    | MercuryLord => 17.0
+
+:~ ^ nth_lord (ls : list dasha_lord) (k : i32) : dasha_lord =
+    ?= ls ?|
+    | l :: rest => ? k <= 0i32 ?> l |: nth_lord rest (k - 1i32)
+    | [] => KetuLord
+
+:= nakshatra_lord (n : i32) : dasha_lord = nth_lord (lord_order ()) ((n - 1i32) % 9i32)
+
+:= birth_dasha (moon : sidereal_longitude) : dasha_lord * f64 =
+    := span = 360.0 / 27.0
+    := position = wrap (sidereal_value moon) 360.0
+    := index : i32 = conv (math::floor (position / span))
+    := lord = nakshatra_lord (index + 1i32)
+    := passed = (position - span * (conv index : f64)) / span
+    lord, (1.0 - passed) * lord_years lord
+
+:~ ^ karana_count (target : karana) (k : i32) (acc : i32) : i32 =
+    ? k > 59i32 ?> acc |: karana_count target (k + 1i32) (acc + (? karana_of_half k = target ?> 1i32 |: 0i32))
+
+///> rust
+:# the_sixty_half_tithis_hold_one_each_fixed_karana_and_eight_of_each_movable =
+    (
+        karana_count Kimstughna 0i32 0i32,
+        karana_count Bava 0i32 0i32,
+        karana_count Vishti 0i32 0i32,
+        karana_count Shakuni 0i32 0i32,
+        karana_count Chatushpada 0i32 0i32,
+        karana_count Naga 0i32 0i32,
+        karana_of_half 1i32 = Bava,
+        karana_of_half 56i32 = Vishti
+    )
+    |> _assert_eq (1i32, 8i32, 8i32, 1i32, 1i32, 1i32, !+, !+)
+
+///> rust
+:# the_vimshottari_cycle_spans_120_years_from_ketu_at_ashwini =
+    (
+        lord_order () |> listm::fold (\ (a : f64) (l : dasha_lord) => a + lord_years l) 0.0,
+        nakshatra_lord 1i32 = KetuLord,
+        nakshatra_lord 2i32 = VenusLord,
+        nakshatra_lord 3i32 = SunLord,
+        nakshatra_lord 10i32 = KetuLord,
+        nakshatra_lord 27i32 = MercuryLord
+    )
+    |> _assert_eq (120.0, !+, !+, !+, !+, !+)
+
+///> rust
+:# the_birth_balance_is_the_unspent_share_of_the_nakshatra_lord =
+    := span = 360.0 / 27.0
+    := at_start, full = birth_dasha (sidereal_longitude 0.0)
+    := at_half, half = birth_dasha (sidereal_longitude (span * 1.5))
+    (at_start = KetuLord, abs (full - 7.0) < 0.000000001, at_half = VenusLord, abs (half - 10.0) < 0.000000001)
+    |> _assert_eq (!+, !+, !+, !+)
+
+///> rust
+:# the_mean_node_sits_at_125_04_deg_at_j2000_and_moves_backwards =
+    := r0 = tropical_value (mean_rahu 2451545.0)
+    := r1 = tropical_value (mean_rahu 2451910.25)
+    := k0 = tropical_value (ketu_of (mean_rahu 2451545.0))
+    (
+        abs (r0 - 125.0445479) < 0.0000001,
+        abs (wrap (r0 - r1) 360.0 - 19.3413) < 0.001,
+        abs (k0 - 305.0445479) < 0.0000001
+    )
+    |> _assert_eq (!+, !+, !+)
+
+///> rust
+:# yoga_runs_from_1_to_27 =
+    (
+        yoga_of (sidereal_longitude 0.0) (sidereal_longitude 0.0),
+        yoga_of (sidereal_longitude 180.0) (sidereal_longitude 179.99)
+    )
+    |> _assert_eq (1i32, 27i32)
+
+///> rust
+:# a_bare_number_is_not_a_dasha_lord fails "(dasha_lord : *)" =
+    lord_years 7i32 |> ignore

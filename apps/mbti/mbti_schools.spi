@@ -1,0 +1,127 @@
+///- --package .
+:# mbti_schools static =
+    :< testing
+
+:< sm'_operators
+:< mbti_core
+
+:! !! socionics_type = { leading : cognitive_function; creative : cognitive_function }
+
+:= process_in ((cognitive_function f) : cognitive_function) : process = f::process
+
+:= attitude_in ((cognitive_function f) : cognitive_function) : attitude = f::attitude
+
+:= socionics_of (leading : cognitive_function) (creative : cognitive_function) : option socionics_type =
+    := sides = attitude_rank (attitude_in leading) + attitude_rank (attitude_in creative) = 1i32
+    := kinds = is_perceiving (process_in leading) = (process_rank (process_in creative) >= 2i32)
+    ? sides && kinds ?> Some (socionics_type { leading = leading; creative = creative }) |: None
+
+:~ ^ first_two (xs : list cognitive_function) : option (cognitive_function * cognitive_function) =
+    ?= xs ?|
+    | a :: rest =>
+        ?= rest ?|
+        | b :: _ => Some (a, b)
+        | [] => None
+    | [] => None
+
+:= to_socionics (t : mbti_type) : option socionics_type =
+    first_two (functions_of (grant_stack t)) |> optionm::bind (\ (pair : cognitive_function * cognitive_function) =>
+        := a, b = pair
+        socionics_of a b)
+
+:= leading_of ((socionics_type s) : socionics_type) : cognitive_function = s::leading
+
+:= creative_of ((socionics_type s) : socionics_type) : cognitive_function = s::creative
+
+:= stack_matches (s : socionics_type) (t : mbti_type) : bool =
+    ?= first_two (functions_of (grant_stack t)) ?|
+    | Some (a, b) => function_rank a = function_rank (leading_of s) && function_rank b = function_rank (creative_of s)
+    | None => !-
+
+:= of_socionics (s : socionics_type) : option mbti_type =
+    := pick = \ (acc : option mbti_type) (t : mbti_type) => ? stack_matches s t ?> Some t |: acc
+    all_types () |> listm::fold pick None
+
+:= codes () : list (string * string) =
+    [
+        ("NeTi", "ILE")
+        ("SiFe", "SEI")
+        ("FeSi", "ESE")
+        ("TiNe", "LII")
+        ("FeNi", "EIE")
+        ("TiSe", "LSI")
+        ("SeTi", "SLE")
+        ("NiFe", "IEI")
+        ("SeFi", "SEE")
+        ("NiTe", "ILI")
+        ("TeNi", "LIE")
+        ("FiSe", "ESI")
+        ("TeSi", "LSE")
+        ("FiNe", "EII")
+        ("NeFi", "IEE")
+        ("SiTe", "SLI")
+    ]
+
+:= code_or (pair : string) (acc : string) (entry : string * string) : string =
+    := key, code = entry
+    ? key = pair ?> code |: acc
+
+:= socionics_code (s : socionics_type) : string =
+    := pair = function_name (leading_of s) ++# function_name (creative_of s)
+    codes () |> listm::fold (code_or pair) "unknown"
+
+:= socionics_letters (s : socionics_type) : string =
+    := lead = leading_of s
+    := create = creative_of s
+    := irrational = ? is_perceiving (process_in lead) ?> lead |: create
+    := rational = ? is_perceiving (process_in lead) ?> create |: lead
+    := e = ? attitude_rank (attitude_in lead) = 0i32 ?> "E" |: "I"
+    := n = ? process_rank (process_in irrational) = 0i32 ?> "S" |: "N"
+    := f = ? process_rank (process_in rational) = 2i32 ?> "T" |: "F"
+    := j = ? is_perceiving (process_in lead) ?> "P" |: "J"
+    e ++# n ++# f ++# j
+
+:= both_codes (s : socionics_type) : string = socionics_code s ++# " " ++# socionics_letters s
+
+:= named_code (name : string) (acc : string) (t : mbti_type) : string =
+    ?= to_socionics t ?|
+    | Some s => ? type_name t = name ?> both_codes s |: acc
+    | None => acc
+
+:= code_of_name (name : string) : string = all_types () |> listm::fold (named_code name) ""
+
+:= round_trip (t : mbti_type) : bool =
+    ?= to_socionics t |> optionm::bind of_socionics ?|
+    | Some u => type_name u = type_name t
+    | None => !-
+
+:= letters_agree (t : mbti_type) : bool =
+    ?= to_socionics t ?|
+    | Some s => socionics_letters s = type_name t
+    | None => !-
+
+:= count_types (holds : mbti_type -> bool) : i32 =
+    all_types () |> listm::fold (\ (n : i32) (t : mbti_type) => ? holds t ?> n + 1i32 |: n) 0i32
+
+///> rust
+:# mbti_and_socionics_are_equivalent_through_the_leading_and_creative_functions =
+    for_every round_trip |> _assert_eq !+
+
+///> rust
+:# the_two_letter_codes_agree_exactly_on_the_eight_extraverted_types =
+    := agree = count_types letters_agree
+    := extraverts_agree = for_every (\ (t : mbti_type) => letters_agree t = (attitude_rank (energy_of t) = 0i32))
+    (agree, extraverts_agree) |> _assert_eq (8i32, !+)
+
+///> rust
+:# entp_is_ile_and_intp_is_lii_with_the_introvert_letter_flipped =
+    (code_of_name "ENTP", code_of_name "INTP") |> _assert_eq ("ILE ENTP", "LII INTJ")
+
+///> rust
+:# two_judging_functions_are_not_a_socionics_type =
+    (socionics_of (function_of Thinking Extraverted) (function_of Feeling Introverted) |> optionm::map socionics_code)
+    |> _assert_eq None
+
+///> rust
+:# a_bare_function_pair_is_not_a_socionics_type fails "(socionics_type : *)" =
+    socionics_code (function_of Thinking Extraverted, function_of Intuition Introverted) |> ignore

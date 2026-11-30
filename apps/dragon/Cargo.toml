@@ -1,0 +1,8 @@
+[package]
+name = "dragon"
+version = "0.1.0"
+edition = "2024"
+
+[[bin]]
+name = "dragon"
+path = "dragon_cli.rs"

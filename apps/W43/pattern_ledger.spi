@@ -1,0 +1,216 @@
+///- --package .
+:# pattern_ledger static =
+    :< testing
+
+:< sm'_operators
+
+:! !! resonance = { name : string; domain : string; echoes : string }
+
+:! !! checked = { found : resonance; receipt : string }
+
+:! !! preregistered = { tested : checked; frozen : string }
+
+:! !! settled = { judged : preregistered; confirmed : bool; verdict : string }
+
+:! !! contradicted = { refuted : checked; oracle : string; reason : evidence::refutation_reason; misses : i32; of_total : i32 }
+
+:! !! assumed = { premise : resonance; assumed_by : string }
+
+:! !! by_construction = { built : checked; chosen : string; neighbour : string }
+
+:| ledger_entry =
+    | AtResonance : resonance
+    | AtChecked : checked
+    | AtPreregistered : preregistered
+    | AtSettled : settled
+    | AtContradicted : contradicted
+    | AtAssumed : assumed
+    | AtByConstruction : by_construction
+
+:= resonance_of_text (name : string) (domain : string) (echoes : string) : option resonance =
+    ? name = "" || echoes = "" ?> None |: Some (resonance { name = name; domain = domain; echoes = echoes })
+
+:= check (r : resonance) (receipt : string) : option checked = ? receipt = "" ?> None |: Some (checked { found = r; receipt = receipt })
+
+:= preregister (c : checked) (frozen : string) : option preregistered = ? sm'::length frozen < 16i32 ?> None |: Some (preregistered { tested = c; frozen = frozen })
+
+:= settle (p : preregistered) (confirmed : bool) (verdict : string) : option settled = ? verdict = "" ?> None |: Some (settled { judged = p; confirmed = confirmed; verdict = verdict })
+
+:= contradict (c : checked) (oracle : string) (reason : evidence::refutation_reason) (misses : i32) (of_total : i32) : option contradicted =
+    ? oracle = "" || misses <= 0i32 || misses > of_total ?> None |: Some (contradicted { refuted = c; oracle = oracle; reason = reason; misses = misses; of_total = of_total })
+
+:= contradicted_share ((contradicted k) : contradicted) : i32 * i32 = k::misses, k::of_total
+
+:= checked_found ((checked c) : checked) : resonance = c::found
+
+:= contradicted_found ((contradicted k) : contradicted) : resonance = checked_found k::refuted
+
+:= assume (r : resonance) (who : string) : option assumed = ? who = "" ?> None |: Some (assumed { premise = r; assumed_by = who })
+
+:= assumed_premise ((assumed a) : assumed) : resonance = a::premise
+
+:= construct (c : checked) (chosen : string) (neighbour : string) : option by_construction = ? chosen = "" || neighbour = "" ?> None |: Some (by_construction { built = c; chosen = chosen; neighbour = neighbour })
+
+:= by_construction_found ((by_construction b) : by_construction) : resonance = checked_found b::built
+
+:= preregistered_found ((preregistered p) : preregistered) : resonance = checked_found p::tested
+
+:= settled_found ((settled s) : settled) : resonance = preregistered_found s::judged
+
+:= settled_confirmed ((settled s) : settled) : bool = s::confirmed
+
+:= root_of (e : ledger_entry) : resonance =
+    ?= e ?|
+    | AtResonance r => r
+    | AtChecked c => checked_found c
+    | AtPreregistered p => preregistered_found p
+    | AtSettled s => settled_found s
+    | AtContradicted k => contradicted_found k
+    | AtAssumed a => assumed_premise a
+    | AtByConstruction b => by_construction_found b
+
+:= resonance_name ((resonance r) : resonance) : string = r::name
+
+:= resonance_domain ((resonance r) : resonance) : string = r::domain
+
+:= standing_text (e : ledger_entry) : string =
+    ?= e ?|
+    | AtResonance _ => "resonance"
+    | AtChecked _ => "checked"
+    | AtPreregistered _ => "pre-registered, verdict pending"
+    | AtSettled s => ? settled_confirmed s ?> "confirmed" |: "unconfirmed (kept as a resonance)"
+    | AtContradicted _ => "contradicted by an oracle (kept as a record)"
+    | AtAssumed _ => "assumed, never scored as evidence"
+    | AtByConstruction _ => "true by construction (the chosen parameter makes it so)"
+
+:= entry_text (e : ledger_entry) : string = resonance_domain (root_of e) ++# ": " ++# resonance_name (root_of e) ++# " [" ++# standing_text e ++# "]"
+
+:= as_resonance (r : option resonance) : list ledger_entry = r |> optionm::map (\ (x : resonance) => [ AtResonance x ]) |> optionm'::default_value []
+
+:= as_checked (r : option resonance) (receipt : string) : list ledger_entry =
+    r |> optionm::bind (\ (x : resonance) => check x receipt) |> optionm::map (\ (c : checked) => [ AtChecked c ]) |> optionm'::default_value []
+
+:= as_preregistered (r : option resonance) (receipt : string) (frozen : string) : list ledger_entry =
+    r |> optionm::bind (\ (x : resonance) => check x receipt) |> optionm::bind (\ (c : checked) => preregister c frozen) |> optionm::map (\ (p : preregistered) => [ AtPreregistered p ]) |> optionm'::default_value []
+
+:= as_settled (r : option resonance) (receipt : string) (frozen : string) (confirmed : bool) (verdict : string) : list ledger_entry =
+    r |> optionm::bind (\ (x : resonance) => check x receipt) |> optionm::bind (\ (c : checked) => preregister c frozen) |> optionm::bind (\ (p : preregistered) => settle p confirmed verdict) |> optionm::map (\ (s : settled) => [ AtSettled s ]) |> optionm'::default_value []
+
+:= as_assumed (r : option resonance) (who : string) : list ledger_entry =
+    r |> optionm::bind (\ (x : resonance) => assume x who) |> optionm::map (\ (a : assumed) => [ AtAssumed a ]) |> optionm'::default_value []
+
+:= as_by_construction (r : option resonance) (receipt : string) (chosen : string) (neighbour : string) : list ledger_entry =
+    r |> optionm::bind (\ (x : resonance) => check x receipt) |> optionm::bind (\ (c : checked) => construct c chosen neighbour) |> optionm::map (\ (b : by_construction) => [ AtByConstruction b ]) |> optionm'::default_value []
+
+:= is_evidence (e : ledger_entry) : bool =
+    ?= e ?|
+    | AtAssumed _ => false
+    | AtResonance _ => false
+    | _ => true
+
+:= as_contradicted (r : option resonance) (receipt : string) (oracle : string) (reason : evidence::refutation_reason) (misses : i32) (of_total : i32) : list ledger_entry =
+    r |> optionm::bind (\ (x : resonance) => check x receipt) |> optionm::bind (\ (c : checked) => contradict c oracle reason misses of_total) |> optionm::map (\ (k : contradicted) => [ AtContradicted k ]) |> optionm'::default_value []
+
+:= seed_ledger () : list ledger_entry =
+    [
+        as_checked (resonance_of_text "X43 = 2026-06-01, the 1849-day turn after W43" "W43" "the manuscript's W43 = Victory Day 2021, one digit later") "w43.spi anchors, gate 536EBAF016B2086C 24/24"
+        as_checked (resonance_of_text "GO0 on 2026-11-29: the Stalingrad count rolls to 0" "W43" "the audit's multiples of 43 from 1943-02-02") "w43.spi anchors, gate 536EBAF016B2086C 24/24"
+        as_by_construction (resonance_of_text "1943 encodes as W43" "W43" "the year of the Stalingrad turn") "w43.spi anchors, gate 536EBAF016B2086C 24/24" "the offset 57400 was chosen so 1943 maps to W43" "offset 57399 gives W42"
+        as_checked (resonance_of_text "Only tara, 3 of 36 classical points, depends on the angle between the two Chandras" "Jyotish" "the HoTT view: a pair of Moons is a point on a torus, a relational score is invariant along the diagonal loop") "moon_symmetry.spi 9B94799899017EB6 gated 4 rows, every 108 x 108 pada pair checked"
+        as_checked (resonance_of_text "Gana is the one Moon effect stable across pipelines and tests" "Jyotish" "the endogamous triad of the Ashtakoota") "DEV pairing z +2.22 under decade x month-pair strata with the uniform block split; on the soft-membership bench it melts as the window sharpens (+2.01, +1.36, +0.72, +0.18), precision_ladder.spi ShrinksAsBlurFalls: a smoothing artifact, not a v3 hypothesis"
+        as_checked (resonance_of_text "Bhakoot predicts how a marriage ends: lower bhakoot, more divorce than widowhood" "Jyotish" "the 2-12, 6-8 and 9-5 sign pairs of the Ashtakoota") "DEV divorce vs death z -3.43, -2.75, -2.73, -2.50 from the widest to the sharpest window (HoldsAsBlurFalls); the Sun control gives the opposite sign; a v3 confirmatory hypothesis"
+        as_assumed (resonance_of_text "A pair's self-reported MBTI types" "MBTI" "the user's own typing, taken as a premise to explore") "the user, 11-28"
+        as_checked (resonance_of_text "XXX = 2029-11-29, a triple palindrome in the key year" "W43" "the audit's mirror of 2029") "w43.spi anchors, gate 536EBAF016B2086C 24/24"
+        as_checked (resonance_of_text "V1c, V1+ and V1*: one number, three alphabets" "W43" "the manuscript's QR switch and the appendix order") "alphabet_variants, gate 536EBAF016B2086C"
+        as_checked (resonance_of_text "Timewave zero repeats at 384 x 64^k days" "Timewave" "the King Wen sequence's self-similarity") "timewave wave.spi, self-similar factor 64, gated"
+        as_checked (resonance_of_text "The Chandra is manas, the fastest mind of the chart" "Jyotish" "the Moon as mind, and the fastest term that sways a score within one day") "balanced_sky gate 09ACA7B10F35FED8: Chandra 13.18 deg per day, frozen share 0.047"
+        as_resonance (resonance_of_text "The rolling trolley is prarabdha karma and the lever is kriyamana" "Jyotish" "Foot 1967 and Thomson 1985; Arjuna's choice, Gita 2.47")
+        as_resonance (resonance_of_text "Muhurta is the lever: the chosen wedding day beside the fixed births" "Jyotish" "kriyamana karma; the electional tradition")
+        as_preregistered (resonance_of_text "Couples' classical kootas differ from random pairs" "Jyotish" "the Ashtakoota table") "DEV looks of 11-25 to 11-28" "e0388e736a495f15 marriage-prereg-v1.md"
+        as_settled (resonance_of_text "Spouses share an MBTI type more than chance" "MBTI" "like attracts like; rater contagion named in advance") "dev 7 of 49, p 0.0185" "f88ce607887e2b56 mbti_prereg_v1.md" false "M1 p=0.81 on the sealed 46, job-1795881767195-science-mbti-confirm"
+        as_settled (resonance_of_text "Socionics duality: Hero-Anima threads draw couples together" "MBTI" "Beebe positions and Model A") "dev thread z -0.69" "f88ce607887e2b56 mbti_prereg_v1.md" false "M2 p=0.78 on the sealed 46, job-1795881767195-science-mbti-confirm"
+        as_checked (resonance_of_text "The navamsa (D9) harmony of Shukra and Mangala predicts how long divorced marriages last" "Jyotish" "the navamsa as the marriage chart") "DEV look on 31148 couples: r=+0.064, z=+2.87, halves +3.04 and +1.09"
+        as_checked (resonance_of_text "The EF574 year starts on the Brasilia zenith, 5 February" "Calendar" "the Eixo Monumental aimed at the zenith-day sunrise (Sparavigna 2018)") "calendar cal10 green; the true zenith falls on 5 February in 113 of 201 years, 6 of 201 straddle the 20-minute error bar"
+        as_checked (resonance_of_text "Gana is the temperament triad" "Jyotish" "deva, manushya and rakshasa as temperaments") "DEV look G1 z=+0.45, no effect yet"
+        as_resonance (resonance_of_text "Santiago to Sao Luis: two rugged coasts at this tectonic moment" "Dragon" "the dragon project's line; land meeting sea for equatorial life")
+        as_contradicted (resonance_of_text "Old travel note: southern-Brazil towns' annual mean temperatures" "Claims" "a chatbot-era list, 8.0 to 18.0 C in 0.5 C steps") "20 rows extracted from the vault notes" "ERA5 t2m 1980-2016, lapse-corrected, tolerance 1.5 C" evidence::OffBeyondTolerance 13i32 18i32
+        as_contradicted (resonance_of_text "Old travel note: southern-Brazil town populations" "Claims" "round numbers for small towns") "20 rows extracted from the vault notes" "GeoNames cities1000, tolerance a factor 1.5" evidence::OffBeyondTolerance 9i32 18i32
+        as_checked (resonance_of_text "Spouses born in one small place are near in age more often and divorce less" "Westermarck" "a local marriage market and a traditional milieu, the opposite of a village-scale aversion") "DEV Mantel-Haenszel within birth decade: gap at most 3 y odds ratio 1.56 z +5.00; small-place divorces 8 vs 17.9 expected"
+        as_checked (resonance_of_text "Cousins born in one place avoid marrying each other" "Westermarck" "co-rearing aversion at court scale; co_rearing.spi judges it Unsettled") "DEV 7208 first-cousin pairs, 370 married: same-place 18 vs 12.0 expected, z +1.89, leaning against the prediction"
+        as_resonance (resonance_of_text "Children raised in one household before age 6 lose desire for each other" "Westermarck" "Westermarck 1891; kibbutz peers; Taiwan minor marriages; untestable here with 6 shared-parent couples")
+        as_checked (resonance_of_text "The Moon's bhakoot ending effect is not birth season" "Jyotish" "a sky without its Moon: the same tables on the two Suns") "DEV endings, shared-birthday couples removed: Moon bhakoot z -3.43, Sun +2.03, the opposite sign"
+        as_checked (resonance_of_text "Wikidata birth dates in the Julian calendar were read as Gregorian" "Data" "Russia before 1918, Greece before 1923, every date before 1582") "P569 calendar model: 1180 of 83380 bench dates Julian only; birth_record.spi midnight_in converts them"
+        as_checked (resonance_of_text "Children of related spouses die young more often" "Kin" "inbreeding depression; the Habsburg and Ptolemaic houses") "DEV pedigree 5 generations deep, both spouses with 4 grandparents known (3782 couples): share dying before 15, kin couples 85 vs 61.6 expected, z +5.54; cousins or closer z +1.51 (76 couples, underpowered)"
+        as_checked (resonance_of_text "Couples raised together have fewer children" "Westermarck" "Wolf's Taiwan minor marriages") "DEV same-place couples: raw z -8.08 falls to -0.26 once documentation is held equal (4 grandparents known for both): not supported, the raw signal was ascertainment"
+        as_checked (resonance_of_text "A higher koota score brings more children and fewer child deaths" "Jyotish" "the Ashtakoota's promise of progeny") "DEV zoned Moon weights, 400 within-decade shuffles: children per couple z +0.65, any child +0.09, early-death share -0.26: no effect"
+        as_checked (resonance_of_text "Cousin rules follow lineage, not blood" "Kin" "Levi-Strauss's alliance theory: a parallel cousin of one's own lineage is a sibling, a cross cousin a spouse; kinship.spi same_lineage") "Ethnographic Atlas EA043 x EA023: cross-cousins-only allowed in 25 percent of patrilineal, 50 percent of matrilineal, 12 percent of bilateral societies; z +5.80 permuted within region, n 1037"
+        as_checked (resonance_of_text "Elite cousin marriages favour the mother's brother's daughter and avoid the father's sister's daughter" "Kin" "matrilateral cross-cousin marriage common worldwide, patrilateral rare") "DEV 369 married first cousins vs 6762 cousin pairs married to others: MBD 1.25, FBD 1.19, MZD 0.93, FZD 0.62 of expected; chi-square 22.89 on 4 df"
+        as_checked (resonance_of_text "A full-moon birth brings lunacy and broken marriages" "Moon lore" "the werewolf, the lunatic, Moon Knight's split self") "82934 births: full moon 6.34 and new moon 6.40 percent vs 6.67 expected, an equal dip at both, the instrument; 2883 ended DEV couples: full-moon partner vs divorce z -0.29, new-moon control -0.10: no effect"
+    ]
+    |> listm::concat
+
+:= count_where (f : ledger_entry -> bool) (es : list ledger_entry) : i32 = es |> listm::fold (\ (n : i32) (e : ledger_entry) => ? f e ?> n + 1i32 |: n) 0i32
+
+:= is_unconfirmed (e : ledger_entry) : bool =
+    ?= e ?|
+    | AtSettled s => not (settled_confirmed s)
+    | _ => false
+
+///> rust
+:# the_seed_ledger_keeps_every_pattern_with_its_standing =
+    := es = seed_ledger ()
+    (listm::length es, count_where (\ (e : ledger_entry) => standing_text e = "checked") es, count_where (\ (e : ledger_entry) => standing_text e = "resonance") es, count_where is_unconfirmed es)
+    |> _assert_eq (33i32, 22i32, 4i32, 2i32)
+
+///> rust
+:# an_oracle_contradiction_keeps_the_claim_and_names_the_oracle =
+    := es = seed_ledger () |> listm'::filter (\ (e : ledger_entry) => standing_text e = "contradicted by an oracle (kept as a record)")
+    (listm::length es, es |> listm::map (\ (e : ledger_entry) => resonance_domain (root_of e)))
+    |> _assert_eq (2i32, [ "Claims"; "Claims" ])
+
+///> rust
+:# a_contradiction_cannot_skip_the_check fails "Unification" =
+    ?= resonance_of_text "a claim" "Claims" "an echo" ?|
+    | Some r => contradict r "an oracle" evidence::OffBeyondTolerance 1i32 2i32 |> ignore
+    | None => ()
+
+///> rust
+:# an_unconfirmed_pattern_still_names_its_resonance =
+    seed_ledger () |> listm'::filter is_unconfirmed |> listm::map entry_text
+    |> _assert_eq [ "MBTI: Spouses share an MBTI type more than chance [unconfirmed (kept as a resonance)]"; "MBTI: Socionics duality: Hero-Anima threads draw couples together [unconfirmed (kept as a resonance)]" ]
+
+///> rust
+:# promotion_needs_a_receipt_and_a_frozen_hash =
+    := r = resonance_of_text "a pattern" "W43" "an echo"
+    (r |> optionm::bind (\ (x : resonance) => check x "") |> optionm::map (\ (_ : checked) => 1i32), r |> optionm::bind (\ (x : resonance) => check x "gate") |> optionm::bind (\ (c : checked) => preregister c "short") |> optionm::map (\ (_ : preregistered) => 1i32), resonance_of_text "" "W43" "x" |> optionm::map resonance_name)
+    |> _assert_eq (None, None, None)
+
+///> rust
+:# a_resonance_cannot_be_preregistered_without_a_check fails "Unification" =
+    ?= resonance_of_text "a pattern" "W43" "an echo" ?|
+    | Some r => preregister r "0123456789abcdef" |> ignore
+    | None => ()
+
+///> rust
+:# a_refutation_carries_its_counts_and_refuses_impossible_ones =
+    := mk = dyn (\ (m : i32) (n : i32) => resonance_of_text "a claim" "Claims" "an echo" |> optionm::bind (\ (r : resonance) => check r "a receipt") |> optionm::bind (\ (c : checked) => contradict c "an oracle" evidence::OffBeyondTolerance m n) |> optionm::map contradicted_share |> optionm'::default_value (0i32, 0i32))
+    (mk 13i32 18i32, mk 0i32 18i32, mk 19i32 18i32)
+    |> _assert_eq ((13i32, 18i32), (0i32, 0i32), (0i32, 0i32))
+
+///> rust
+:# a_refutation_reason_cannot_be_free_text fails "Unification" =
+    ?= resonance_of_text "a claim" "Claims" "an echo" |> optionm::bind (\ (r : resonance) => check r "a receipt") ?|
+    | Some c => contradict c "an oracle" "it looked wrong" 1i32 2i32 |> ignore
+    | None => ()
+
+///> rust
+:# an_assumption_is_kept_but_never_counted_as_evidence =
+    := es = seed_ledger ()
+    (count_where (\ (e : ledger_entry) => standing_text e = "assumed, never scored as evidence") es, count_where (\ (e : ledger_entry) => standing_text e = "true by construction (the chosen parameter makes it so)") es, count_where is_evidence es, listm::length es)
+    |> _assert_eq (1i32, 1i32, 28i32, 33i32)
+
+///> rust
+:# a_construction_cannot_skip_the_check fails "Unification" =
+    ?= resonance_of_text "a claim" "W43" "an echo" ?|
+    | Some r => construct r "a chosen offset" "its neighbour" |> ignore
+    | None => ()

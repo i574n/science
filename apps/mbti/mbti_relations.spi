@@ -1,0 +1,160 @@
+///- --package .
+:# mbti_relations static =
+    :< testing
+
+:< sm'_operators
+:< mbti_core
+
+:! !! relation = { leading_at : i32; creative_at : i32 }
+
+:! !! permutation = list i32
+
+:= process_of ((cognitive_function f) : cognitive_function) : process = f::process
+
+:= attitude_of ((cognitive_function f) : cognitive_function) : attitude = f::attitude
+
+:~ ^ nth_of (xs : list cognitive_function) (k : i32) : cognitive_function =
+    ?= xs ?|
+    | x :: rest => ? k <= 0i32 ?> x |: nth_of rest (k - 1i32)
+    | [] => function_of Sensing Extraverted
+
+:= model_a (t : mbti_type) : list cognitive_function =
+    := stack = functions_of (grant_stack t)
+    := x = nth_of stack 0i32
+    := y = nth_of stack 1i32
+    := a = attitude_of x
+    := na = flip_attitude a
+    [
+        function_of (process_of x) a
+        function_of (process_of y) na
+        function_of (opposite_process (process_of x)) a
+        function_of (opposite_process (process_of y)) na
+        function_of (opposite_process (process_of x)) na
+        function_of (opposite_process (process_of y)) a
+        function_of (process_of x) na
+        function_of (process_of y) a
+    ]
+
+:= second (pair : i32 * i32) : i32 =
+    := _, b = pair
+    b
+
+:= index_of (t : mbti_type) : i32 =
+    := name = type_name t
+    all_types () |> listm::fold (\ (acc : i32 * i32) (u : mbti_type) =>
+        := i, found = acc
+        i + 1i32, (? type_name u = name ?> i |: found)) (0i32, -1i32)
+    |> second
+
+:= leads_with (lead : i32) (creative : i32) (t : mbti_type) : bool =
+    := ranks = ranks_of (grant_stack t)
+    nth_rank ranks 0i32 = lead && nth_rank ranks 1i32 = creative
+
+:= partner ((relation p) : relation) (t : mbti_type) : i32 =
+    := model = model_a t
+    := lead = function_rank (nth_of model (p::leading_at - 1i32))
+    := creative = function_rank (nth_of model (p::creative_at - 1i32))
+    := pick = \ (acc : i32) (u : mbti_type) => ? leads_with lead creative u ?> index_of u |: acc
+    all_types () |> listm::fold pick -1i32
+
+:= is_rational (position : i32) : bool = position = 2i32 || position = 4i32 || position = 6i32 || position = 8i32
+
+:= is_extraverted_slot (position : i32) : bool =
+    position = 1i32 || position = 3i32 || position = 6i32 || position = 8i32
+
+:= differs (a : bool) (b : bool) : bool = ? a ?> (? b ?> !- |: !+) |: b
+
+:= relation_of (leading_at : i32) (creative_at : i32) : option relation =
+    := in_range = leading_at >= 1i32 && leading_at <= 8i32 && creative_at >= 1i32 && creative_at <= 8i32
+    := kinds_differ = differs (is_rational leading_at) (is_rational creative_at)
+    := sides_differ = differs (is_extraverted_slot leading_at) (is_extraverted_slot creative_at)
+    := valid = in_range && kinds_differ && sides_differ
+    ? valid ?> Some (relation { leading_at = leading_at; creative_at = creative_at }) |: None
+
+:~ ^ range_of (first : i32) (last : i32) : list i32 = ? first > last ?> [] |: first :: range_of (first + 1i32) last
+
+:= keep_relation (acc : list relation) (o : option relation) : list relation =
+    ?= o ?|
+    | Some r => r :: acc
+    | None => acc
+
+:= all_relations () : list relation =
+    range_of 1i32 8i32
+    |> listm::map (\ (p : i32) => range_of 1i32 8i32 |> listm::map (relation_of p))
+    |> listm::concat
+    |> listm::fold keep_relation []
+
+:= index_of_name (name : string) : i32 =
+    all_types () |> listm::fold (\ (acc : i32) (u : mbti_type) => ? type_name u = name ?> index_of u |: acc) -1i32
+
+:= named_or (name : string) (acc : option mbti_type) (u : mbti_type) : option mbti_type =
+    ? type_name u = name ?> Some u |: acc
+
+:= type_named (name : string) : option mbti_type = all_types () |> listm::fold (named_or name) None
+
+:= as_permutation (r : relation) : permutation = permutation (all_types () |> listm::map (partner r))
+
+:= images ((permutation p) : permutation) : list i32 = p
+
+:= compose (f : permutation) (g : permutation) : permutation =
+    permutation (images g |> listm::map (\ (i : i32) => nth_rank (images f) i))
+
+:= same (f : permutation) (g : permutation) : bool = images f = images g
+
+:= identity_permutation () : permutation = permutation (range_of 0i32 15i32)
+
+:= member (set : list permutation) (f : permutation) : bool =
+    set |> listm::fold (\ (ok : bool) (g : permutation) => ok || same f g) !-
+
+:= relation_group () : list permutation = all_relations () |> listm::map as_permutation
+
+:= closed (set : list permutation) : bool =
+    set |> listm::fold (\ (ok : bool) (f : permutation) =>
+        set |> listm::fold (\ (inner : bool) (g : permutation) => inner && member set (compose f g)) ok) !+
+
+:= commutes_with_all (set : list permutation) (f : permutation) : bool =
+    set |> listm::fold (\ (ok : bool) (g : permutation) => ok && same (compose f g) (compose g f)) !+
+
+:= centre_size (set : list permutation) : i32 =
+    set |> listm::fold (\ (n : i32) (f : permutation) => ? commutes_with_all set f ?> n + 1i32 |: n) 0i32
+
+:= not_same (f : permutation) (g : permutation) : bool = ? same f g ?> !- |: !+
+
+:= involutions (set : list permutation) : i32 =
+    := id = identity_permutation ()
+    set |> listm::fold (\ (n : i32) (f : permutation) => ? same (compose f f) id && not_same f id ?> n + 1i32 |: n) 0i32
+
+:= hits (f : permutation) (i : i32) : i32 =
+    images f |> listm::fold (\ (n : i32) (j : i32) => ? j = i ?> n + 1i32 |: n) 0i32
+
+:= bijective (f : permutation) : bool =
+    range_of 0i32 15i32 |> listm::fold (\ (ok : bool) (i : i32) => ok && hits f i = 1i32) !+
+
+:= fourth_powers_trivial (set : list permutation) : bool =
+    := id = identity_permutation ()
+    set |> listm::fold (\ (ok : bool) (f : permutation) =>
+        := square = compose f f
+        ok && same (compose square square) id) !+
+
+///> rust
+:# there_are_sixteen_intertype_relations_and_each_is_a_permutation_of_the_sixteen_types =
+    := rels = relation_group ()
+    := count : i32 = listm::length rels
+    := bijective =
+        rels |> listm::fold (\ (ok : bool) (f : permutation) => ok && bijective f) !+
+    (count, bijective) |> _assert_eq (16i32, !+)
+
+///> rust
+:# the_relations_close_into_a_nonabelian_group_with_the_invariants_of_d8_times_c2 =
+    := rels = relation_group ()
+    (closed rels, centre_size rels, involutions rels, fourth_powers_trivial rels) |> _assert_eq (!+, 4i32, 11i32, !+)
+
+///> rust
+:# duality_pairs_ile_with_sei =
+    := dual_of = \ (dual : relation) => type_named "ENTP" |> optionm::map (partner dual)
+    := found = relation_of 5i32 6i32 |> optionm::bind dual_of
+    found |> _assert_eq (Some (index_of_name "ISFJ"))
+
+///> rust
+:# two_rational_positions_are_not_a_relation =
+    (relation_of 2i32 4i32 |> optionm::map (\ (_ : relation) => 1i32)) |> _assert_eq None

@@ -1,0 +1,19 @@
+packageDir = '../../deps/spiral/lib'
+packages = ['|core-', 'spiral-', '../identity-']
+modules = '''
+zeta_nat
+zeta_prime
+zeta_mangoldt
+zeta_mangoldt_runtime
+zeta
+zeta_height
+zeta_bridge
+zeta_dirichlet
+zeta_catalog
+zeta_weil
+zeta_constants
+zeta_interval
+zeta_kernel
+zeta_kernel_main
+zeta_cuda
+'''

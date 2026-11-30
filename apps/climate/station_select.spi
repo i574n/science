@@ -1,0 +1,361 @@
+///- --package .
+:# station_select static =
+    :< testing
+
+:< sm'_operators
+
+:! station = { id : string; latitude : f64; longitude : f64; elevation : f64 }
+
+:! completeness = { tmax : f64; tmin : f64; prcp : f64 }
+
+:! candidate = { place : station; km : f64; elevation_diff : f64; complete : completeness }
+
+:! !! selected_station = { pick : candidate; qualifying : i32 }
+
+:| selection =
+    | Selected : selected_station
+    | NotApplicable : i32
+
+:= rad (x : f64) : f64 = x * pi / 180.0
+
+:= km_between (la1 : f64) (lo1 : f64) (la2 : f64) (lo2 : f64) : f64 =
+    := a = sin ((rad la2 - rad la1) / 2.0)
+    := b = sin ((rad lo2 - rad lo1) / 2.0)
+    := h = a * a + cos (rad la1) * cos (rad la2) * b * b
+    2.0 * 6371.0 * math::atan2 (sqrt h) (sqrt (1.0 - h))
+
+:= number (text : string) : option f64 = text |> sm'::trim |> convert::try_convert
+
+:= station_of (line : string) : option station =
+    ? (sm'::length line : i32) < 37i32
+    ?> None
+    |:
+        ?=
+            number (sm'::substring 12i32 8i32 line),
+            number (sm'::substring 21i32 9i32 line),
+            number (sm'::substring 31i32 6i32 line)
+        ?|
+        | Some la, Some lo, Some el =>
+            Some (station { id = sm'::substring 0i32 11i32 line; latitude = la; longitude = lo; elevation = el })
+        | _ => None
+
+:= day_ok (line : string) (d : i32) : bool =
+    := at = 21i32 + 8i32 * d
+    sm'::trim (sm'::substring at 5i32 line) <> "-9999" && sm'::substring (at + 6i32) 1i32 line = " "
+
+:= line_days (line : string) : i32 =
+    := days : array i32 = arraym::init (dyn 31i32) (\ d => ? day_ok line d ?> 1i32 |: 0i32)
+    days |> arraym::fold (+) 0i32
+
+:= line_count (element : string) (line : string) : i32 =
+    ? (sm'::length line : i32) < 269i32
+    ?> 0i32
+    |:
+        := year : option i32 = sm'::substring 11i32 4i32 line |> convert::try_convert
+        ?= year ?|
+        | Some y => ? y >= 2001i32 && y <= 2020i32 && sm'::substring 17i32 4i32 line = element ?> line_days line |: 0i32
+        | None => 0i32
+
+:= element_days (element : string) (text : string) : i32 =
+    sm'::split "\n" text |> array |> arraym::fold (\ acc line => acc + line_count element line) 0i32
+
+:= completeness_of (text : string) : completeness =
+    completeness {
+        tmax = conv (element_days "TMAX" text) / 7305.0
+        tmin = conv (element_days "TMIN" text) / 7305.0
+        prcp = conv (element_days "PRCP" text) / 7305.0
+    }
+
+:= station_id ((station s) : station) : string = s::id
+
+:= station_lat ((station s) : station) : f64 = s::latitude
+
+:= station_lon ((station s) : station) : f64 = s::longitude
+
+:= station_elevation ((station s) : station) : f64 = s::elevation
+
+:= candidate_of (la : f64) (lo : f64) (el : f64) (st : station) (c : completeness) : candidate =
+    := dz = station_elevation st - el
+    candidate {
+        place = st
+        km = km_between la lo (station_lat st) (station_lon st)
+        elevation_diff = ? dz < 0.0 ?> 0.0 - dz |: dz
+        complete = c
+    }
+
+:= complete_enough ((completeness k) : completeness) : bool = k::tmax >= 0.9 && k::tmin >= 0.9 && k::prcp >= 0.9
+
+:= qualifies ((candidate c) : candidate) : bool =
+    c::km <= 50.0 && c::elevation_diff <= 300.0 && complete_enough c::complete
+
+:= km_of ((candidate c) : candidate) : f64 = c::km
+
+:= elevation_diff_of ((candidate c) : candidate) : f64 = c::elevation_diff
+
+:= complete_of ((candidate c) : candidate) : completeness = c::complete
+
+:= completeness_parts ((completeness k) : completeness) : f64 * f64 * f64 = k::tmax, k::tmin, k::prcp
+
+:= nearer (best : option candidate) (c : candidate) : option candidate =
+    ?= best ?|
+    | Some b => ? km_of c < km_of b ?> Some c |: Some b
+    | None => Some c
+
+:= select (candidates : array candidate) : selection =
+    := ok : array candidate = candidates |> arraym::filter qualifies
+    ?= ok |> arraym::fold nearer None ?|
+    | Some c => Selected (selected_station { pick = c; qualifying = am'::length ok })
+    | None => NotApplicable (am'::length candidates)
+
+:= place_of ((candidate c) : candidate) : station = c::place
+
+:= pick_of ((selected_station x) : selected_station) : candidate = x::pick
+
+:= qualifying_of ((selected_station x) : selected_station) : i32 = x::qualifying
+
+:= picked_id (s : selection) : string =
+    ?= s ?|
+    | Selected x => station_id (place_of (pick_of x))
+    | NotApplicable _ => "-"
+
+:= count_of (s : selection) : i32 =
+    ?= s ?|
+    | Selected x => qualifying_of x
+    | NotApplicable n => n
+
+:| element =
+    | Tmax
+    | Tmin
+    | Prcp
+
+:! !! per_element_station = { element_pick : candidate; element_qualifying : i32 }
+
+:| element_selection =
+    | PerElement : per_element_station
+    | ElementNotApplicable : i32
+
+:= element_name (e : element) : string =
+    ?= e ?|
+    | Tmax => "tmax"
+    | Tmin => "tmin"
+    | Prcp => "prcp"
+
+:= element_share (e : element) ((completeness k) : completeness) : f64 =
+    ?= e ?|
+    | Tmax => k::tmax
+    | Tmin => k::tmin
+    | Prcp => k::prcp
+
+:= qualifies_for (e : element) ((candidate c) : candidate) : bool =
+    c::km <= 50.0 && c::elevation_diff <= 300.0 && element_share e c::complete >= 0.9
+
+:= select_per_element (e : element) (candidates : array candidate) : element_selection =
+    := ok : array candidate = candidates |> arraym::filter (qualifies_for e)
+    ?= ok |> arraym::fold nearer None ?|
+    | Some c => PerElement (per_element_station { element_pick = c; element_qualifying = am'::length ok })
+    | None => ElementNotApplicable (am'::length candidates)
+
+:= element_pick_of ((per_element_station x) : per_element_station) : candidate = x::element_pick
+
+:= element_qualifying_of ((per_element_station x) : per_element_station) : i32 = x::element_qualifying
+
+:= element_picked_id (s : element_selection) : string =
+    ?= s ?|
+    | PerElement x => station_id (place_of (element_pick_of x))
+    | ElementNotApplicable _ => "-"
+
+:| agreement =
+    | Agrees
+    | Differs
+    | NoV1Pick
+
+:= agrees_with_v1 (v1 : selection) (v2 : element_selection) : agreement =
+    ?= v1 ?|
+    | Selected _ => ? picked_id v1 = element_picked_id v2 ?> Agrees |: Differs
+    | NotApplicable _ => NoV1Pick
+
+:= agreement_name (a : agreement) : string =
+    ?= a ?|
+    | Agrees => "Agrees"
+    | Differs => "Differs"
+    | NoV1Pick => "NoV1Pick"
+
+:= fake (id : string) (km : f64) (dz : f64) (c : f64) : candidate =
+    candidate {
+        place = station { id = id; latitude = 0.0; longitude = 0.0; elevation = 0.0 }
+        km = km
+        elevation_diff = dz
+        complete = completeness { tmax = c; tmin = c; prcp = c }
+    }
+
+:= fake3 (id : string) (km : f64) (tmax : f64) (tmin : f64) (prcp : f64) : candidate =
+    candidate {
+        place = station { id = id; latitude = 0.0; longitude = 0.0; elevation = 0.0 }
+        km = km
+        elevation_diff = 10.0
+        complete = completeness { tmax = tmax; tmin = tmin; prcp = prcp }
+    }
+
+:= mixed_at (i : i32) : candidate =
+    ? i = 0i32
+    ?> fake3 "P" 2.0 0.5 0.5 0.95
+    |? i = 1i32
+    ?> fake3 "T" 4.0 0.97 0.6 0.4
+    |: fake3 "V1" 9.0 0.92 0.93 0.94
+
+:= agree_at (i : i32) : candidate = ? i = 0i32 ?> fake3 "V1" 3.0 0.95 0.95 0.95 |: fake3 "FAR" 7.0 0.99 0.99 0.99
+
+:= day_field (d : i32) : string = ? d = 4i32 ?> "  100 X " |? d = 9i32 ?> "-9999   " |: "  100   "
+
+:= fixture_line (year : string) (element : string) : string =
+    := days : array i32 = arraym::init (dyn 31i32) (\ d => d)
+    "USW00000001" ++# year ++# "01" ++# element ++# (days |> arraym::fold (\ acc d => acc ++# day_field d) "")
+
+///> rust
+///> typescript
+:# a_dly_day_counts_only_when_its_value_is_present_and_its_qc_flag_is_blank =
+    (
+        (
+            line_count "TMAX" (fixture_line "2001" "TMAX"),
+            line_count "TMIN" (fixture_line "2001" "TMAX"),
+            line_count "TMAX" (fixture_line "2000" "TMAX"),
+            line_count "TMAX" (fixture_line "2020" "TMAX")
+        )
+        = (29i32, 0i32, 0i32, 29i32)
+    )
+    |> _assert_eq true
+
+///> rust
+///> typescript
+:# the_rule_takes_the_nearest_station_inside_50_km_and_300_m_with_90_pct_of_each_element =
+    := cands : array candidate =
+        arraym::init (dyn 4i32) (\ i =>
+            ? i = 0i32
+            ?> fake "A" 10.0 50.0 0.95
+            |? i = 1i32
+            ?> fake "B" 5.0 400.0 0.99
+            |? i = 2i32
+            ?> fake "C" 3.0 10.0 0.89
+            |: fake "D" 8.0 200.0 0.90
+        )
+    := chosen = select cands
+    := none = select (cands |> arraym::filter (\ c => km_of c < 6.0))
+    (
+        (
+            picked_id chosen,
+            count_of chosen,
+            picked_id none,
+            count_of none
+        )
+        = ("D", 2i32, "-", 2i32)
+    )
+    |> _assert_eq true
+
+///> rust
+///> typescript
+:# a_single_candidate_is_either_selected_or_not_applicable_by_the_rule_alone =
+    := good = fake "PO000008535" 4.0 20.0 0.97
+    := poor = fake "PO000008535" 4.0 20.0 0.5
+    := pass : array candidate = arraym::init (dyn 1i32) (\ _ => good)
+    := fail : array candidate = arraym::init (dyn 1i32) (\ _ => poor)
+    (
+        (
+            picked_id (select pass),
+            picked_id (select fail),
+            count_of (select fail)
+        )
+        = ("PO000008535", "-", 1i32)
+    )
+    |> _assert_eq true
+
+///> rust
+///> typescript
+:# one_degree_of_latitude_is_about_111_km =
+    := d = km_between 0.0 0.0 1.0 0.0
+    (d > 111.1 && d < 111.3) |> _assert_eq true
+
+///> rust
+:# a_bare_candidate_is_not_a_selected_station fails "selected_station" =
+    Selected (fake "X" 1.0 1.0 1.0) |> ignore
+
+///> rust
+///> typescript
+:# v2_takes_the_nearest_station_complete_for_each_element_on_its_own =
+    := cands : array candidate = arraym::init (dyn 3i32) mixed_at
+    := v1 = select cands
+    (
+        (
+            picked_id v1,
+            element_picked_id (select_per_element Tmax cands),
+            element_picked_id (select_per_element Tmin cands),
+            element_picked_id (select_per_element Prcp cands)
+        )
+        = ("V1", "T", "V1", "P")
+    )
+    |> _assert_eq true
+
+///> rust
+///> typescript
+:# v2_agrees_with_v1_on_every_element_when_no_nearer_station_qualifies_for_it =
+    := cands : array candidate = arraym::init (dyn 2i32) agree_at
+    := v1 = select cands
+    (
+        (
+            agreement_name (
+                agrees_with_v1 v1 (select_per_element Tmax cands)
+            ),
+            agreement_name (
+                agrees_with_v1 v1 (select_per_element Tmin cands)
+            ),
+            agreement_name (
+                agrees_with_v1 v1 (select_per_element Prcp cands)
+            )
+        )
+        = ("Agrees", "Agrees", "Agrees")
+    )
+    |> _assert_eq true
+
+///> rust
+///> typescript
+:# agreement_is_differs_when_a_nearer_station_qualifies_and_no_v1_pick_when_v1_is_not_applicable =
+    := cands : array candidate = arraym::init (dyn 3i32) mixed_at
+    := v1 = select cands
+    := far : array candidate = cands |> arraym::filter (\ c => km_of c < 5.0)
+    := v1_far = select far
+    (
+        (
+            agreement_name (
+                agrees_with_v1 v1 (select_per_element Tmax cands)
+            ),
+            agreement_name (
+                agrees_with_v1 v1 (select_per_element Tmin cands)
+            ),
+            agreement_name (
+                agrees_with_v1 v1_far (select_per_element Tmax far)
+            )
+        )
+        = ("Differs", "Agrees", "NoV1Pick")
+    )
+    |> _assert_eq true
+
+///> rust
+///> typescript
+:# an_element_with_no_qualifying_station_is_not_applicable_for_that_element_only =
+    := cands : array candidate = arraym::init (dyn 3i32) mixed_at
+    := far : array candidate = cands |> arraym::filter (\ c => km_of c < 5.0)
+    (
+        (
+            element_picked_id (select_per_element Tmax far),
+            element_picked_id (select_per_element Tmin far),
+            element_picked_id (select_per_element Prcp far)
+        )
+        = ("T", "-", "P")
+    )
+    |> _assert_eq true
+
+///> rust
+:# a_v2_pick_is_not_a_v1_selected_station fails "selected_station" =
+    := cands : array candidate = arraym::init (dyn 2i32) agree_at
+    ?= select_per_element Tmax cands ?|
+    | PerElement x => Selected x |> ignore
+    | ElementNotApplicable _ => ()

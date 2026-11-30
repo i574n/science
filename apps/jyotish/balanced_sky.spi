@@ -1,0 +1,141 @@
+///- --package .
+:# balanced_sky static =
+    :< testing
+
+:< sm'_operators
+:< global_school
+:< global_slow
+
+:! !! chandra_share = f64
+
+:! !! sky_calibration = { pair_sd : list f64; other_sd : f64; chandra_sd : f64 }
+
+:! !! balanced_sky_score = { value : f64; other_part : f64; chandra_part : f64 }
+
+:! !! stable_sky = f64
+
+:= chandra_share_of (s : f64) : option chandra_share = ? s > 0.0 && s < 1.0 ?> Some (chandra_share s) |: None
+
+:= frozen_chandra_share () : option chandra_share = chandra_share_of 0.047
+
+:= alpha_of ((chandra_share s) : chandra_share) : f64 = sqrt (s / (1.0 - s))
+
+:= is_moon (b : body) : bool =
+    ?= b ?|
+    | BodyMoon => true
+    | _ => false
+
+:= is_ketu (b : body) : bool =
+    ?= b ?|
+    | BodyKetu => true
+    | _ => false
+
+:= sky_bodies () : list body = all_bodies () |> listm'::filter (\ (b : body) => not (is_ketu b))
+
+:= sky_pairs () : list (body * body) = sky_bodies () |> listm::map (\ (x : body) => sky_bodies () |> listm::map (\ (y : body) => x, y)) |> listm::concat
+
+:= is_chandra_pair ((x, y) : body * body) : bool = is_moon x || is_moon y
+
+:= first_or_zero (xs : list f64) : f64 =
+    ?= xs ?|
+    | x :: _ => x
+    | [] => 0.0
+
+:= sky_term (t : tau_days) (ca : chart_positions) (cb : chart_positions) ((x, y) : body * body) : f64 =
+    ? is_chandra_pair (x, y)
+    ?> first_or_zero (cross_cosines x y 1i32 ca cb)
+    |: damped_sum t x y (cross_cosines x y 12i32 ca cb) 1i32 0.0
+
+:= sky_terms (t : tau_days) (ca : chart_positions) (cb : chart_positions) : list f64 = sky_pairs () |> listm::map (sky_term t ca cb)
+
+:= mean_of (xs : list f64) : f64 = (xs |> listm::fold (\ (acc : f64) (x : f64) => acc + x) 0.0) / (conv (listm::length xs : i32) : f64)
+
+:= sd_of (xs : list f64) : f64 =
+    := m = mean_of xs
+    sqrt (mean_of (xs |> listm::map (\ (x : f64) => (x - m) * (x - m))))
+
+:= column (k : i32) (rows : list (list f64)) : list f64 = rows |> listm::map (\ (r : list f64) => listm'::try_item_ k r |> optionm'::default_value 0.0)
+
+:= group_sums (pair_sd : list f64) (terms : list f64) : f64 * f64 =
+    := triples = listm'::zip (listm'::zip (sky_pairs ()) pair_sd) terms
+    triples
+    |> listm::fold (\ (acc : f64 * f64) (((p, s), v) : ((body * body) * f64) * f64) =>
+        := other, chandra = acc
+        ? is_chandra_pair p ?> other, chandra + v / s |: other + v / s, chandra) (0.0, 0.0)
+
+:= calibrate (t : tau_days) (refs : list (chart_positions * chart_positions)) : option sky_calibration =
+    := rows = refs |> listm::map (\ ((ca, cb) : chart_positions * chart_positions) => sky_terms t ca cb)
+    := pair_sd = listm::init (listm::length (sky_pairs ())) (\ (k : i32) => sd_of (column k rows))
+    ? listm::length rows < 2i32 || (pair_sd |> listm::fold (\ (bad : bool) (s : f64) => bad || s <= 0.0) false)
+    ?> None
+    |:
+        := sums = rows |> listm::map (group_sums pair_sd)
+        := other_sd = sd_of (sums |> listm::map (\ ((o, _) : f64 * f64) => o))
+        := chandra_sd = sd_of (sums |> listm::map (\ ((_, c) : f64 * f64) => c))
+        ? other_sd > 0.0 && chandra_sd > 0.0 ?> Some (sky_calibration { pair_sd = pair_sd; other_sd = other_sd; chandra_sd = chandra_sd }) |: None
+
+:= balanced_score ((sky_calibration cal) : sky_calibration) (share : chandra_share) (t : tau_days) (ca : chart_positions) (cb : chart_positions) : balanced_sky_score =
+    := other, chandra = group_sums cal::pair_sd (sky_terms t ca cb)
+    := a = alpha_of share
+    := norm = sqrt (1.0 + a * a)
+    := o = other / cal::other_sd / norm
+    := c = a * chandra / cal::chandra_sd / norm
+    balanced_sky_score { value = o + c; other_part = o; chandra_part = c }
+
+:= score_value ((balanced_sky_score s) : balanced_sky_score) : f64 = s::value
+
+:= score_parts ((balanced_sky_score s) : balanced_sky_score) : f64 * f64 = s::other_part, s::chandra_part
+
+:= stability_check (sd : f64) (one_day_rms : f64) : option stable_sky = ? sd > 0.0 && one_day_rms / sd <= 0.06 ?> Some (stable_sky (one_day_rms / sd)) |: None
+
+:= stable_ratio ((stable_sky r) : stable_sky) : f64 = r
+
+:= synthetic_chart (base : f64) (step : f64) : option chart_positions =
+    chart_of (all_bodies () |> listm::fold (\ ((acc, j) : list (body * f64) * f64) (b : body) => listm::append acc [ b, base + step * j ], j + 1.0) ([], 0.0) |> fst)
+
+:= synthetic_refs () : list (chart_positions * chart_positions) =
+    listm::init 6i32 (\ (i : i32) => := fi = conv i : f64 in synthetic_chart (37.0 * fi) 53.0, synthetic_chart (71.0 * fi + 11.0) 29.0)
+    |> listm::fold (\ (acc : list (chart_positions * chart_positions)) ((a, b) : option chart_positions * option chart_positions) => ?= a, b ?| | Some x, Some y => listm::append acc [ x, y ] | _ => acc) []
+
+///> rust
+:# the_sky_drops_ketu_and_holds_15_chandra_pairs_of_64 =
+    (listm::length (sky_bodies ()), listm::length (sky_pairs ()), sky_pairs () |> listm'::filter is_chandra_pair |> listm::length)
+    |> _assert_eq (8i32, 64i32, 15i32)
+
+///> rust
+:# the_frozen_chandra_share_fixes_alpha_and_bad_shares_are_refused =
+    := near = dyn (\ (x : f64) (y : f64) => (x - y) * (x - y) < 0.000000000001)
+    (frozen_chandra_share () |> optionm::map (\ (s : chandra_share) => := a = alpha_of s in near (a * a / (1.0 + a * a)) 0.047), chandra_share_of 0.0 |> optionm::map alpha_of, chandra_share_of 1.0 |> optionm::map alpha_of)
+    |> _assert_eq (Some true, None, None)
+
+///> rust
+:# a_chandra_pair_reads_the_undamped_first_harmonic =
+    := near = dyn (\ (x : f64) (y : f64) => (x - y) * (x - y) < 0.000000000001)
+    ?= tau_of 7.0, synthetic_chart 0.0 0.0, synthetic_chart 180.0 0.0 ?|
+    | Some t, Some same, Some opposite =>
+        (near (sky_term t same same (BodyMoon, BodySun)) 1.0, near (sky_term t same opposite (BodyMoon, BodySun)) (0.0 - 1.0), sky_term t same same (BodyJupiter, BodySaturn) > 11.0 && sky_term t same same (BodyJupiter, BodySaturn) < 12.0)
+        |> _assert_eq (true, true, true)
+    | _ => failwith "tau 7 and the synthetic charts exist"
+
+///> rust
+:# calibration_refuses_a_flat_reference_and_the_parts_sum_to_the_score =
+    := near = dyn (\ (x : f64) (y : f64) => (x - y) * (x - y) < 0.000000000001)
+    ?= tau_of 7.0, frozen_chandra_share (), synthetic_chart 0.0 0.0 ?|
+    | Some t, Some share, Some flat =>
+        := refs = dyn (synthetic_refs ())
+        := calibrate_on = dyn (\ (rs : list (chart_positions * chart_positions)) => calibrate t rs)
+        := score_on = dyn (\ (cal : sky_calibration) (a : chart_positions) (b : chart_positions) => balanced_score cal share t a b)
+        (calibrate_on (dyn [ flat, flat; flat, flat ]) |> optionm::map (\ (_ : sky_calibration) => 1i32), listm::length refs)
+        |> _assert_eq (None, 6i32)
+        ?= calibrate_on refs, listm'::try_item_ 2i32 refs ?|
+        | Some cal, Some (a, b) =>
+            := s = score_on cal a b
+            := o, c = score_parts s
+            near (score_value s) (o + c) |> _assert_eq true
+        | _ => failwith "the varied reference calibrates"
+    | _ => failwith "tau, share and chart exist"
+
+///> rust
+:# the_stability_check_passes_0_056_and_refuses_0_07 =
+    (stability_check 1.0 0.056 |> optionm::map stable_ratio, stability_check 1.0 0.07 |> optionm::map stable_ratio, stability_check 0.0 0.01 |> optionm::map stable_ratio)
+    |> _assert_eq (Some 0.056, None, None)

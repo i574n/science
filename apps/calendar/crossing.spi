@@ -1,0 +1,64 @@
+///- --package .
+:# crossing static =
+    :< testing
+
+:< sm'_operators
+:< calendar_axis
+:< kuttaka
+
+:= solve_all (cs : list congruence_solution) : option congruence_solution =
+    ?= cs ?|
+    | first :: rest =>
+        rest
+        |> listm::fold
+            (\ (acc : option congruence_solution) (c : congruence_solution) =>
+                ?= acc ?|
+                | Some a => crt a c
+                | None => None
+            )
+            (Some first)
+    | [] => None
+
+:= first_at_or_after (s : congruence_solution) (from : i32) : i32 =
+    := m = modulus_of s
+    := r = residue_of s
+    from + fmod (r - from) m
+
+:~ ^ scan (from : i32) (ok : i32 -> bool) (left : i32) : i32 =
+    ? left <= 0i32 || ok from
+    ?> from
+    |: scan (from + 1i32) ok (left - 1i32)
+
+:= mjd_rd_shift () : i32 = rd_of_mjd_epoch ()
+
+:= w43_zero_tzolkin_zero_sunday () : list congruence_solution =
+    := shift = mjd_rd_shift ()
+    [ pulverize 1i32 0i32 43i32; pulverize 1i32 0i32 260i32; pulverize 1i32 (fmod shift 7i32) 7i32 ]
+    |> listm::fold
+        (\ (acc : list congruence_solution) (o : option congruence_solution) =>
+            ?= o ?|
+            | Some c => c :: acc
+            | None => acc
+        )
+        []
+
+:= start_mjd () : i32 = mjd_value (mjd_of_rd (rata_die (fixed_of 2026i32 1i32 1i32)))
+
+:= by_crt () : i32 =
+    ?= solve_all (w43_zero_tzolkin_zero_sunday ()) ?|
+    | Some s => first_at_or_after s (start_mjd ())
+    | None => 0i32 - 1i32
+
+:= meets (m : i32) : bool = fmod m 43i32 = 0i32 && fmod m 260i32 = 0i32 && fmod (m + mjd_rd_shift ()) 7i32 = 0i32
+
+///> rust
+:# crt_and_a_day_by_day_scan_find_the_same_first_meeting =
+    := c = by_crt ()
+    := s = scan (start_mjd ()) meets 200000i32
+    (c, s, ymd (rd_of_mjd (mjd_day c))) |> _assert_eq (122980i32, 122980i32, (2195i32, 8i32, 2i32))
+
+///> rust
+:# the_three_cycles_repeat_together_every_78260_days =
+    ?= solve_all (w43_zero_tzolkin_zero_sunday ()) ?|
+    | Some s => modulus_of s |> _assert_eq 78260i32
+    | None => failwith "43, 260 and 7 are pairwise coprime"

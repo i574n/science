@@ -1,0 +1,81 @@
+///- --package .
+:# spiral_stages static =
+    :< testing
+
+:< sm'_operators
+
+:| stage =
+    | Beige
+    | Purple
+    | Red
+    | Blue
+    | Orange
+    | Green
+    | Yellow
+    | Turquoise
+
+:| signature =
+    | NoMatingRule
+    | ClanAndHouseholdRules
+    | DynasticKinAlliances
+    | CodifiedMatching
+    | LocalMarketChoice
+    | CompanionateChoice
+    | RulesChosenPerCase
+
+:= signature_of (s : stage) : signature =
+    ?= s ?|
+    | Beige => NoMatingRule
+    | Purple => ClanAndHouseholdRules
+    | Red => DynasticKinAlliances
+    | Blue => CodifiedMatching
+    | Orange => LocalMarketChoice
+    | Green => CompanionateChoice
+    | Yellow => RulesChosenPerCase
+    | Turquoise => RulesChosenPerCase
+
+:| standing =
+    | Holds : f64
+    | NotSupported : f64
+    | Unsettled : f64
+    | Untested
+
+:= standing_of (g : signature) : standing =
+    ?= g ?|
+    | NoMatingRule => Untested
+    | ClanAndHouseholdRules => Holds 5.80
+    | DynasticKinAlliances => Holds 7.26
+    | CodifiedMatching => NotSupported 0.67
+    | LocalMarketChoice => Holds 5.00
+    | CompanionateChoice => Untested
+    | RulesChosenPerCase => Untested
+
+:= evidence_text (g : signature) : string =
+    ?= g ?|
+    | NoMatingRule => "no data reaches it"
+    | ClanAndHouseholdRules => "Ethnographic Atlas: cousin rules follow lineage, not blood: cross-cousins-only allowed in 25 percent of patrilineal and 50 percent of matrilineal against 12 percent of bilateral societies, z +5.80 within region (n 1037); bans fall with political hierarchy, 68 percent of acephalous societies, z -1.52 within 10-degree cells"
+    | DynasticKinAlliances => "5.13 percent of first-cousin pairs married each other; their children die before 15 more often, z +7.26 with documentation held equal"
+    | CodifiedMatching => "koota choice: classical pairing z +0.67 at the sharpest window; the one koota signal standing is bhakoot on endings, z -2.50"
+    | LocalMarketChoice => "spouses from one small place are near in age, odds ratio 1.56, z +5.00 within birth decade"
+    | CompanionateChoice => "needs divorce-era love-match data, not held"
+    | RulesChosenPerCase => "a stage that chooses among the others per case; tested only through them"
+
+:= standing_rank (s : standing) : i32 =
+    ?= s ?|
+    | Holds _ => 3i32
+    | Unsettled _ => 2i32
+    | NotSupported _ => 1i32
+    | Untested => 0i32
+
+:= count_standing (rank : i32) : i32 =
+    [ Beige; Purple; Red; Blue; Orange; Green; Yellow; Turquoise ] |> listm::fold (\ (n : i32) (s : stage) => ? standing_rank (standing_of (signature_of s)) = rank ?> n + 1i32 |: n) 0i32
+
+///> rust
+///> gleam
+:# each_stage_names_its_mating_signature_and_the_data_standing =
+    (standing_rank (standing_of (signature_of Red)), standing_rank (standing_of (signature_of Blue)), standing_rank (standing_of (signature_of Orange)), standing_rank (standing_of (signature_of Purple)), count_standing 3i32, count_standing 1i32, count_standing 0i32)
+    |> _assert_eq (3i32, 1i32, 3i32, 3i32, 3i32, 1i32, 4i32)
+
+///> rust
+:# a_stage_is_not_a_signature fails "Unification" =
+    standing_of Blue |> ignore

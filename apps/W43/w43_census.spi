@@ -1,0 +1,69 @@
+///- --package .
+:# w43_census static =
+    :< testing
+
+:< sm'_operators
+:< w43
+
+:= text_of (o : i32) (y : i32) : string =
+    ?= encode_with (offset o) (year y) ?|
+    | Some c => code_text c
+    | None => ""
+
+:~ ^ offsets_naming (target : string) (y : i32) (o : i32) (last : i32) (count : i32) (found : i32) : i32 * i32 =
+    ? o > last
+    ?> count, found
+    |:
+        ? text_of o y = target
+        ?> offsets_naming target y (o + 1i32) last (count + 1i32) o
+        |: offsets_naming target y (o + 1i32) last count found
+
+:= two_digits (n : i32) : string = ? n < 10i32 ?> "0" ++# sm'::show n |: sm'::show n
+
+:= self_naming (y : i32) : bool =
+    := t = text_of 57400i32 y
+    := n : i32 = sm'::length t
+    n >= 2i32 && sm'::substring (n - 2i32) 2i32 t = two_digits (y % 100i32)
+
+:~ ^ self_naming_years (y : i32) (last : i32) (count : i32) (first : i32) (final : i32) : i32 * i32 * i32 =
+    ? y > last
+    ?> count, first, final
+    |:
+        ? self_naming y
+        ?> self_naming_years (y + 1i32) last (count + 1i32) (? count = 0i32 ?> y |: first) y
+        |: self_naming_years (y + 1i32) last count first final
+
+:= year_of_text (t : string) : i32 =
+    ?= code_of t ?|
+    | Some c => year_number (decode c)
+    | None => 0i32 - 1i32
+
+:= day_of_text (t : string) : i32 * i32 * i32 =
+    ?= code_of t ?|
+    | Some c => date_parts (date_of_code c)
+    | None => 0i32, 0i32, 0i32
+
+:= mjd_of (y : i32) (m : i32) (d : i32) : i32 =
+    ?= date_of y m d ?|
+    | Some x => mjd_number (mjd_of_date x)
+    | None => 0i32 - 1i32
+
+///> rust
+:# the_offset_57400_is_the_only_one_that_names_1943_w43 =
+    offsets_naming "W43" 1943i32 0i32 120000i32 0i32 (0i32 - 1i32) |> _assert_eq (1i32, 57400i32)
+
+///> rust
+:# inside_the_w_era_exactly_the_1940s_spell_their_own_year =
+    self_naming_years 1768i32 3616i32 0i32 0i32 0i32 |> _assert_eq (10i32, 1940i32, 1949i32)
+
+///> rust
+:# the_w_era_runs_from_1768_to_3616 =
+    (year_of_text "W00", year_of_text "Wgg", year_of_text "W43") |> _assert_eq (1768i32, 3616i32, 1943i32)
+
+///> rust
+:# w43_reads_as_1943_on_the_year_axis_and_as_2021_05_09_on_the_day_axis =
+    (year_of_text "W43", day_of_text "W43") |> _assert_eq (1943i32, (2021i32, 5i32, 9i32))
+
+///> rust
+:# the_offset_57400_is_the_mjd_of_2016_01_13 =
+    (mjd_of 2016i32 1i32 13i32, mjd_of 2021i32 5i32 9i32) |> _assert_eq (57400i32, 59343i32)

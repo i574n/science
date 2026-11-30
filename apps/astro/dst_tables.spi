@@ -1,0 +1,201 @@
+///- --package .
+:# dst_tables static =
+    :< testing
+
+:< sm'_operators
+
+:= shift_of (text : string) : option astro::dst_shift =
+    := f : array string = sm'::split ":" text |> array
+    ? (am'::length f : i32) <> 2i32
+    ?> None
+    |:
+        ?=
+            (am'::index 0i32 f |> convert::try_convert : option f64),
+            (am'::index 1i32 f |> convert::try_convert : option i32)
+        ?|
+        | Some m, Some o => Some (astro::dst_shift { at_minute = m; offset = o })
+        | _ => None
+
+:= table_from (text : string) : option astro::dst_table =
+    astro::dst_table_of 5258880.0 32083200.0 (sm'::split ";" text |> array |> am'::choose shift_of)
+
+:= sao_paulo () : string =
+    (
+        ""
+        ^^ "5258880:-180;8329140:-120;8520600:-180;8843220:-120;9004440:-180;9368820:-120;9519960:-180;"
+        ^^ "9882900:-120;10034040:-180;10407060:-120;10578360:-180;10941300:-120;11112600:-180;"
+        ^^ "11465460:-120;11626680:-180;11999700:-120;12140760:-180;12513780:-120;12695160:-180;"
+        ^^ "13037940:-120;13219320:-180;13562100:-120;13733400:-180;14076180:-120;14267640:-180;"
+        ^^ "14601780:-120;14811960:-180;15134580:-120;15326040:-180;15648660:-120;15860280:-180;"
+        ^^ "16182900:-120;16374360:-180;16717140:-120;16898520:-180;17271540:-120;17422680:-180;"
+        ^^ "17775540:-120;17946840:-180;18322740:-120;18481080:-180;18823860:-120;19005240:-180;"
+        ^^ "19378260:-120;19539480:-180;19872180:-120;20053560:-180;20406420:-120;20577720:-180;"
+        ^^ "20930580:-120;21111960:-180;21454740:-120;21636120:-180;21978900:-120;22170360:-180;"
+        ^^ "22513140:-120;22684440:-180;23037300:-120;23208600:-180;23561460:-120;23742840:-180;"
+        ^^ "24085620:-120;24267000:-180;24609780:-120;24791160:-180;25133940:-120;25315320:-180;"
+        ^^ "25688340:-120;25839480:-180"
+    )
+
+:= new_york () : string =
+    (
+        ""
+        ^^ "5258880:-300;5427780:-240;5689800:-300;5951940:-240;6213960:-300;6476100:-240;6748200:-300;"
+        ^^ "7000260:-240;7272360:-300;7534500:-240;7796520:-300;8058660:-240;8320680:-300;8582820:-240;"
+        ^^ "8844840:-300;9076740:-240;9369000:-300;9600900:-240;9903240:-300;10125060:-240;"
+        ^^ "10427400:-300;10649220:-240;10951560:-300;11183460:-240;11475720:-300;11707620:-240;"
+        ^^ "11999880:-300;12231780:-240;12534120:-300;12755940:-240;13058280:-300;13280100:-240;"
+        ^^ "13582440:-300;13814340:-240;14106600:-300;14338500:-240;14630760:-300;14862660:-240;"
+        ^^ "15154920:-300;15386820:-240;15689160:-300;15910980:-240;16213320:-300;16435140:-240;"
+        ^^ "16737480:-300;16969380:-240;17261640:-300;17493540:-240;17785800:-300;18017700:-240;"
+        ^^ "18320040:-300;18541860:-240;18844200:-300;19066020:-240;19368360:-300;19559940:-240;"
+        ^^ "19902600:-300;20084100:-240;20426760:-300;20608260:-240;20950920:-300;21142500:-240;"
+        ^^ "21485160:-300;21666660:-240;22009320:-300;22190820:-240;22533480:-300;22714980:-240;"
+        ^^ "23057640:-300;23239140:-240;23581800:-300;23763300:-240;24105960:-300;24297540:-240;"
+        ^^ "24640200:-300;24821700:-240;25164360:-300;25345860:-240;25688520:-300;25870020:-240;"
+        ^^ "26212680:-300;26394180:-240;26736840:-300;26928420:-240;27271080:-300;27452580:-240;"
+        ^^ "27795240:-300;27976740:-240;28319400:-300;28500900:-240;28843560:-300;29025060:-240;"
+        ^^ "29367720:-300;29549220:-240;29891880:-300;30083460:-240;30426120:-300;30607620:-240;"
+        ^^ "30950280:-300;31131780:-240;31474440:-300;31655940:-240;31998600:-300"
+    )
+
+:= seoul () : string =
+    (
+        ""
+        ^^ "5258880:540;9126300:600;9348060:540;9650460:600;9872220:540"
+    )
+
+:= lisbon () : string =
+    (
+        ""
+        ^^ "5258880:0;5397180:60;5649180:0;5911200:60;6173280:0;6435360:60;6697440:0;6959520:60;"
+        ^^ "7221600:0;7483680:60;7755840:0;8017920:60;8280000:0;8542140:60;8804220:0;9066300:60;"
+        ^^ "9328380:0;9590460:60;9852540:0;10114620:60;10376700:0;10638780:60;10910940:0;11173020:60;"
+        ^^ "11435100:0;11697180:60;11959260:60;12221340:120;12483420:60;12745500:120;13007580:60;"
+        ^^ "13269660:120;13531740:60;13803900:60;14106300:0;14328060:60;14630460:0;14852220:60;"
+        ^^ "15154620:0;15376380:60;15688860:0;15900540:60;16213020:0;16424700:60;16737180:0;"
+        ^^ "16958940:60;17261340:0;17483100:60;17785500:0;18007260:60;18319740:0;18531420:60;"
+        ^^ "18843900:0;19055580:60;19368060:0;19579740:60;19892220:0;20113980:60;20416380:0;"
+        ^^ "20638140:60;20940540:0;21162300:60;21474780:0;21686460:60;21998940:0;22210620:60;"
+        ^^ "22523100:0;22744860:60;23047260:0;23269020:60;23571420:0;23793180:60;24095580:0;"
+        ^^ "24317340:60;24629820:0;24841500:60;25153980:0;25365660:60;25678140:0;25899900:60;"
+        ^^ "26202300:0;26424060:60;26726460:0;26948220:60;27260700:0;27472380:60;27784860:0;"
+        ^^ "27996540:60;28309020:0;28530780:60;28833180:0;29054940:60;29357340:0;29579100:60;"
+        ^^ "29881500:0;30103260:60;30415740:0;30627420:60;30939900:0;31151580:60;31464060:0;"
+        ^^ "31685820:60;31988220:0"
+    )
+
+:= tokyo () : string =
+    (
+        ""
+        ^^ "5258880:540"
+    )
+
+:= table_of (zone : string) : option astro::dst_table =
+    ? zone = "America/Sao_Paulo"
+    ?> table_from (sao_paulo ())
+    |? zone = "America/New_York"
+    ?> table_from (new_york ())
+    |? zone = "Asia/Seoul"
+    ?> table_from (seoul ())
+    |? zone = "Europe/Lisbon"
+    ?> table_from (lisbon ())
+    |? zone = "Asia/Tokyo"
+    ?> table_from (tokyo ())
+    |: None
+
+///> rust
+:# every_zone_table_parses_and_keeps_its_shift_count =
+    (
+        table_of "America/Sao_Paulo" |> optionm::map astro::dst_table_length,
+        table_of "America/New_York" |> optionm::map astro::dst_table_length,
+        table_of "Asia/Seoul" |> optionm::map astro::dst_table_length,
+        table_of "Europe/Lisbon" |> optionm::map astro::dst_table_length,
+        table_of "Asia/Tokyo" |> optionm::map astro::dst_table_length,
+        table_of "Mars/Olympus" |> optionm::map astro::dst_table_length
+    )
+    |> _assert_eq (Some 69i32, Some 103i32, Some 5i32, Some 103i32, Some 1i32, None)
+
+:= zone_of_code (code : string) : string =
+    ? code = "sp"
+    ?> "America/Sao_Paulo"
+    |? code = "ny"
+    ?> "America/New_York"
+    |? code = "se"
+    ?> "Asia/Seoul"
+    |? code = "li"
+    ?> "Europe/Lisbon"
+    |: "Asia/Tokyo"
+
+:= historical_of (s : astro::site) (t : astro::dst_table) : option astro::site =
+    astro::site_of
+        (astro::site_name s) (astro::site_latitude s) (astro::site_longitude s) (astro::site_standard_offset s)
+        (astro::TableDst t)
+
+:= site_historical (code : string) : option astro::site =
+    ?= astro::city_site code, table_of (zone_of_code code) ?|
+    | Some s, Some t => historical_of s t
+    | _ => None
+
+:= site_for (code : string) (historical : bool) : option astro::site =
+    ? historical ?> site_historical code |: astro::city_site code
+
+:= offset_on_date (code : string) (historical : bool) (y : i32) (m : i32) (d : i32) (minute : f64) : i32 =
+    ?= site_for code historical ?|
+    | Some s =>
+        ?= astro::covered s (astro::civil_date { year = y; month = m; day = d }) ?|
+        | Some c => astro::offset_on c minute
+        | None => 0i32 - 9999i32
+    | None => 0i32 - 8888i32
+
+:= is_covered (code : string) (historical : bool) (y : i32) (m : i32) (d : i32) : bool =
+    ?= site_for code historical ?|
+    | Some s =>
+        ?= astro::covered s (astro::civil_date { year = y; month = m; day = d }) ?|
+        | Some _ => true
+        | None => false
+    | None => false
+
+:= agrees (code : string) (m : i32) (d : i32) (minute : f64) : bool =
+    offset_on_date code true 2026i32 m d minute = offset_on_date code false 2026i32 m d minute
+
+///> rust
+:# historical_offsets_follow_the_pinned_table =
+    (
+        offset_on_date "sp" true 2015i32 1i32 15i32 720.0,
+        offset_on_date "ny" true 2006i32 4i32 1i32 720.0,
+        offset_on_date "li" true 1995i32 1i32 15i32 720.0,
+        offset_on_date "li" true 1995i32 7i32 1i32 720.0
+    )
+    |> _assert_eq (0i32 - 120i32, 0i32 - 300i32, 60i32, 120i32)
+
+///> rust
+:# the_table_agrees_with_the_2026_rules_on_the_published_instants =
+    (
+        agrees "li" 3i32 29i32 59.0,
+        agrees "li" 3i32 29i32 60.0,
+        agrees "li" 10i32 25i32 59.0,
+        agrees "li" 10i32 25i32 60.0,
+        agrees "ny" 3i32 8i32 419.0,
+        agrees "ny" 3i32 8i32 420.0,
+        agrees "ny" 11i32 1i32 359.0,
+        agrees "ny" 11i32 1i32 360.0
+    )
+    |> _assert_eq (true, true, true, true, true, true, true, true)
+
+///> rust
+:# coverage_stops_one_day_inside_each_end_of_the_table =
+    (
+        is_covered "li" true 1979i32 12i32 31i32,
+        is_covered "li" true 1980i32 1i32 1i32,
+        is_covered "li" true 1980i32 1i32 2i32,
+        is_covered "li" true 2030i32 12i32 30i32,
+        is_covered "li" true 2030i32 12i32 31i32,
+        is_covered "li" false 2030i32 12i32 31i32
+    )
+    |> _assert_eq (false, false, true, true, false, true)
+
+///> rust
+:# a_bare_site_and_date_pair_is_not_a_covered_day fails "covered_day" =
+    ?= astro::city_site "li" ?|
+    | Some s => astro::astro_day (s, astro::civil_date { year = 2026i32; month = 1i32; day = 1i32 }) |> ignore
+    | None => ()

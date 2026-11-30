@@ -1,0 +1,101 @@
+///- --package .
+:# manglik static =
+    :< testing
+
+:< sm'_operators
+:< chart
+
+:| manglik_school =
+    | RathSouth
+    | RathNorth
+    | ClassicalSouth
+    | ClassicalNorth
+
+:| manglik_verdict =
+    | CertainlyManglik
+    | CertainlyNot
+    | Undecided
+
+:| pair_dosha =
+    | NoDosha
+    | Dosha
+    | DoshaUndecided
+
+:= dosha_houses (s : manglik_school) : list i32 =
+    ?= s ?|
+    | RathSouth => [ 2i32; 4i32; 7i32; 8i32; 12i32 ]
+    | RathNorth => [ 4i32; 7i32; 8i32; 12i32 ]
+    | ClassicalSouth => [ 1i32; 2i32; 4i32; 7i32; 8i32; 12i32 ]
+    | ClassicalNorth => [ 1i32; 4i32; 7i32; 8i32; 12i32 ]
+
+:= house_from (reference : rashi_sign) (mangala : rashi_sign) : i32 = (rashi_number mangala - rashi_number reference + 12i32) % 12i32 + 1i32
+
+:= manglik_from (s : manglik_school) (reference : rashi_sign) (mangala : rashi_sign) : bool =
+    := h = house_from reference mangala
+    dosha_houses s |> listm::fold (\ (found : bool) (k : i32) => found || k = h) !-
+
+:= verdict_over (s : manglik_school) (references : list rashi_sign) (mangala : rashi_sign) : manglik_verdict =
+    := yes, no = references |> listm::fold (\ (acc : i32 * i32) (r : rashi_sign) => := y, n = acc in ? manglik_from s r mangala ?> (y + 1i32, n) |: (y, n + 1i32)) (0i32, 0i32)
+    ? yes > 0i32 && no = 0i32 ?> CertainlyManglik |: (? no > 0i32 && yes = 0i32 ?> CertainlyNot |: Undecided)
+
+:= manglik_verdict_of (s : manglik_school) (references : lagna_set) (mangala : rashi_sign) : manglik_verdict = verdict_over s (lagna_signs references) mangala
+
+:= pair_dosha_of (a : manglik_verdict) (b : manglik_verdict) : pair_dosha =
+    ?= a ?|
+    | Undecided => DoshaUndecided
+    | CertainlyManglik =>
+        ?= b ?|
+        | CertainlyManglik => NoDosha
+        | CertainlyNot => Dosha
+        | Undecided => DoshaUndecided
+    | CertainlyNot =>
+        ?= b ?|
+        | CertainlyManglik => Dosha
+        | CertainlyNot => NoDosha
+        | Undecided => DoshaUndecided
+
+:= verdict_text (v : manglik_verdict) : string =
+    ?= v ?|
+    | CertainlyManglik => "manglik"
+    | CertainlyNot => "not"
+    | Undecided => "undecided"
+
+:= dosha_code (p : pair_dosha) : i32 =
+    ?= p ?|
+    | NoDosha => 0i32
+    | Dosha => 1i32
+    | DoshaUndecided => 2i32
+
+:= sign (n : i32) : rashi_sign = rashi_wrapped n
+
+:= one_lagna (n : i32) : lagna_set = lagna_of_sign n |> optionm'::default_value (day_only_lagna ())
+
+///> rust
+:# mangala_in_the_seventh_is_manglik_in_both_classical_schools_and_in_the_second_only_in_the_southern_one =
+    ([ manglik_from ClassicalSouth (sign 1i32) (sign 7i32); manglik_from ClassicalNorth (sign 1i32) (sign 7i32); manglik_from ClassicalSouth (sign 1i32) (sign 2i32); manglik_from ClassicalNorth (sign 1i32) (sign 2i32); manglik_from ClassicalSouth (sign 1i32) (sign 3i32) ])
+    |> _assert_eq [ !+; !+; !+; !-; !- ]
+
+///> rust
+:# houses_count_from_the_reference_sign_across_pisces =
+    (house_from (sign 12i32) (sign 1i32), house_from (sign 5i32) (sign 5i32), house_from (sign 10i32) (sign 9i32)) |> _assert_eq (2i32, 1i32, 12i32)
+
+///> rust
+:# a_known_lagna_decides_and_an_unknown_lagna_leaves_the_verdict_undecided =
+    ([ manglik_verdict_of ClassicalSouth (one_lagna 1i32) (sign 8i32); manglik_verdict_of ClassicalSouth (one_lagna 1i32) (sign 6i32); manglik_verdict_of ClassicalSouth (day_only_lagna ()) (sign 8i32) ] |> listm::map verdict_text)
+    |> _assert_eq [ "manglik"; "not"; "undecided" ]
+
+///> rust
+:# two_manglik_partners_cancel_one_alone_is_a_dosha_and_uncertainty_stays_typed =
+    := cancel = pair_dosha_of CertainlyManglik CertainlyManglik
+    := single = pair_dosha_of CertainlyManglik CertainlyNot
+    := unsure = pair_dosha_of Undecided CertainlyNot
+    ([ cancel; single; unsure ] |> listm::map dosha_code) |> _assert_eq [ 0i32; 1i32; 2i32 ]
+
+///> rust
+:# a_bare_number_is_not_a_reference_sign fails "(rashi_sign : *)" =
+    manglik_from ClassicalSouth 1i32 (sign 7i32) |> ignore
+
+///> rust
+:# the_rath_schools_leave_out_the_lagna_house_as_pyjhora_does_by_default =
+    ([ manglik_from RathSouth (sign 1i32) (sign 1i32); manglik_from RathSouth (sign 1i32) (sign 2i32); manglik_from RathNorth (sign 1i32) (sign 2i32); manglik_from RathNorth (sign 1i32) (sign 12i32) ])
+    |> _assert_eq [ !-; !+; !-; !+ ]

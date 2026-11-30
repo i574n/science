@@ -1,0 +1,539 @@
+///- --package .
+:# calendar_tab static =
+    :< testing
+
+:< sm'_operators
+:< ui_signals
+:< ui_view
+:< ui_dom
+:< ui_dom_web
+:< calendar_cycles
+
+:| first_day =
+    | DayZero
+    | DayOne
+
+:! !! day_number = i32
+
+:! !! w43_variant = { name : string; epoch_mjd : i32; first_day : first_day; anchor : string }
+
+:== cal_state = { first : i32; last : i32; selected : i32; today : i32; visible : bool; hits : string }
+
+:== tab_model = { cal : cal_state; query : string }
+
+:= alphabet43 () : string = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefg"
+
+:= mjd_value ((day_number d) : day_number) : i32 = d
+
+:~ ^ base43_digits (n : i32) (acc : string) : string =
+    ? n <= 0i32 ?> acc |: base43_digits (n / 43i32) (sm'::substring (n % 43i32) 1i32 (alphabet43 ()) ++# acc)
+
+:= code_of_value (n : i32) : option string = ? n <= 0i32 ?> None |: Some (base43_digits n "")
+
+:= digit_index (c : string) : option i32 =
+    listm::init 43i32 (\ (i : i32) => i) |> listm::fold (\ (acc : option i32) (i : i32) => ?= acc ?| | Some _ => acc | None => ? sm'::substring i 1i32 (alphabet43 ()) = c ?> Some i |: None) None
+
+:= value_of_code (text : string) : option i32 =
+    := n : i32 = sm'::length text
+    ? n = 0i32
+    ?> None
+    |: listm::init n (\ (i : i32) => i) |> listm::fold (\ (acc : option i32) (i : i32) => acc |> optionm::bind (\ (v : i32) => digit_index (sm'::substring i 1i32 text) |> optionm::map (\ (d : i32) => v * 43i32 + d))) (Some 0i32)
+
+:= first_offset (f : first_day) : i32 =
+    ?= f ?|
+    | DayZero => 0i32
+    | DayOne => 1i32
+
+:= variant_value ((w43_variant v) : w43_variant) (d : day_number) : i32 = mjd_value d - v::epoch_mjd + first_offset v::first_day
+
+:= variant_code (v : w43_variant) (d : day_number) : option string = code_of_value (variant_value v d)
+
+:= variant_day ((w43_variant v) : w43_variant) (value : i32) : day_number = day_number (value + v::epoch_mjd - first_offset v::first_day)
+
+:= variant_name ((w43_variant v) : w43_variant) : string = v::name
+
+:= seed_variants () : list w43_variant =
+    [
+        w43_variant { name = "MJD"; epoch_mjd = 0i32; first_day = DayZero; anchor = "2026-12-13 = X8Q" }
+        w43_variant { name = "Stalingrad"; epoch_mjd = 30757i32; first_day = DayZero; anchor = "2026-12-12 = GOD" }
+    ]
+
+:= mjd_of_gregorian (y : i32) (m : i32) (d : i32) : option day_number =
+    calendar_axis::gregorian_of y m d
+    |> optionm::map (\ (_ : calendar_axis::gregorian) => day_number (calendar_axis::mjd_value (calendar_axis::mjd_of_rd (calendar_axis::rata_die (calendar_axis::fixed_of y m d)))))
+
+:= gregorian_of_mjd ((day_number n) : day_number) : i32 * i32 * i32 = calendar_axis::ymd (calendar_axis::rd_of_mjd (calendar_axis::mjd_day n))
+
+:= pad (width : i32) (n : i32) : string =
+    := s = sm'::obj_to_string n
+    ? sm'::length s >= width ?> s |: (listm::init (width - sm'::length s) (\ (_ : i32) => "0") |> listm::fold (\ (acc : string) (z : string) => acc ++# z) "") ++# s
+
+:= gregorian_text (d : day_number) : string =
+    := y, m, dd = gregorian_of_mjd d
+    sm'::obj_to_string y ++# "-" ++# pad 2i32 m ++# "-" ++# pad 2i32 dd
+
+:= day_of_year (d : day_number) : i32 =
+    := y, _, _ = gregorian_of_mjd d
+    ?= mjd_of_gregorian y 1i32 1i32 ?|
+    | Some first => mjd_value d - mjd_value first + 1i32
+    | None => 0i32
+
+:= ef_anchor_with (b : year_boundary) (d : day_number) : i32 * i32 =
+    := y, _, _ = gregorian_of_mjd d
+    := start = year_start_mjd b y
+    ? mjd_value d >= start ?> (y, mjd_value d - start) |: (y - 1i32, mjd_value d - year_start_mjd b (y - 1i32))
+
+:= ef_anchor (d : day_number) : i32 * i32 = ef_anchor_with FixedFifthOfFebruary d
+
+:= ef_year (d : day_number) : i32 =
+    := y, _ = ef_anchor d
+    y + 57400i32
+
+:= ef_day_text_with (b : year_boundary) (d : day_number) : string =
+    := _, off = ef_anchor_with b d
+    ? off >= 364i32
+    ?> "Dia-Eixo " ++# sm'::obj_to_string (off - 363i32)
+    |: "F" ++# pad 2i32 (off / 26i32 + 1i32) ++# " D" ++# pad 2i32 (off % 26i32 + 1i32)
+
+:= ef_day_text (d : day_number) : string = ef_day_text_with FixedFifthOfFebruary d
+
+:= zenith_differs (d : day_number) : list string =
+    := computed = ef_day_text_with ComputedZenith d
+    ? computed = ef_day_text d ?> [] |: [ "☀ " ++# computed ]
+
+:= ef574_text (d : day_number) : string =
+    := e = ef_year d
+    ? e <= 0i32
+    ?> "EF -"
+    |: "EF " ++# sm'::obj_to_string (e / 1000i32) ++# "." ++# pad 3i32 (e % 1000i32) ++# " " ++# ef_day_text d
+
+:= year_code (d : day_number) : string = code_of_value (ef_year d) |> optionm'::default_value "-"
+
+:! !! maya_correlation = i32
+
+:= gmt_correlation () : maya_correlation = maya_correlation 584283i32
+
+:= maya_count ((maya_correlation c) : maya_correlation) (d : day_number) : i32 = mjd_value d + 2400001i32 - c
+
+:= tzolkin_names () : list string = [ "Imix"; "Ik'"; "Ak'bal"; "K'an"; "Chikchan"; "Kimi"; "Manik'"; "Lamat"; "Muluk"; "Ok"; "Chuwen"; "Eb"; "Ben"; "Ix"; "Men"; "Kib"; "Kaban"; "Etz'nab"; "Kawak"; "Ajaw" ]
+
+:= haab_names () : list string = [ "Pop"; "Wo'"; "Sip"; "Sotz'"; "Sek"; "Xul"; "Yaxk'in"; "Mol"; "Ch'en"; "Yax"; "Sak'"; "Keh"; "Mak"; "K'ank'in"; "Muwan"; "Pax"; "K'ayab"; "Kumk'u"; "Wayeb'" ]
+
+:= nth_name (names : list string) (i : i32) : string =
+    := _, found = names |> listm::fold (\ (acc : i32 * string) (n : string) => := k, f = acc in k + 1i32, ? k = i ?> n |: f) (0i32, "?")
+    found
+
+:= positive_mod (a : i32) (m : i32) : i32 = ((a % m) + m) % m
+
+:= long_count_text (n : i32) : string =
+    ? n < 0i32
+    ?> "before creation"
+    |: sm'::obj_to_string (n / 144000i32) ++# "." ++# sm'::obj_to_string ((n % 144000i32) / 7200i32) ++# "." ++# sm'::obj_to_string ((n % 7200i32) / 360i32) ++# "." ++# sm'::obj_to_string ((n % 360i32) / 20i32) ++# "." ++# sm'::obj_to_string (n % 20i32)
+
+:= tzolkin_text (n : i32) : string = sm'::obj_to_string (positive_mod (n + 3i32) 13i32 + 1i32) ++# " " ++# nth_name (tzolkin_names ()) (positive_mod (n + 19i32) 20i32)
+
+:= haab_text (n : i32) : string =
+    := h = positive_mod (n + 348i32) 365i32
+    sm'::obj_to_string (h % 20i32) ++# " " ++# nth_name (haab_names ()) (h / 20i32)
+
+:= maya_text (d : day_number) : string =
+    := n = maya_count (gmt_correlation ()) d
+    "Maya " ++# long_count_text n ++# " " ++# tzolkin_text n ++# " " ++# haab_text n
+
+:= maya_eli5 () : string =
+    "Maya, explained simply: the Maya counted days like an odometer. The Long Count has five wheels: k'in (1 day), winal (20 days), tun (360 days), k'atun (7,200 days) and b'ak'tun (144,000 days), so 13.0.0.0.0 means 13 b'ak'tuns since their day zero (11 August 3114 BCE, using the GMT correlation 584283). Two smaller wheels run beside it: the Tzolk'in pairs a number from 1 to 13 with one of 20 day names (260-day cycle), and the Haab' is a 365-day year of 18 months of 20 days plus 5 extra days (Wayeb'). 21 December 2012 read 13.0.0.0.0 4 Ajaw 3 K'ank'in: a new b'ak'tun, not the end of the world."
+
+:= is_digits (t : string) : bool =
+    sm'::length t > 0i32 && (listm::init (sm'::length t) (\ (i : i32) => i) |> listm::fold (\ (ok : bool) (i : i32) => ok && (digit_index (sm'::substring i 1i32 t) |> optionm::map (\ (x : i32) => x < 10i32) |> optionm'::default_value false)) true)
+
+:= ymd_query (y : option i32) (m : option i32) (d : option i32) : option day_number =
+    ?= y, m, d ?|
+    | Some yy, Some mm, Some dd => mjd_of_gregorian yy mm dd
+    | _ => None
+
+:= year_of_text (t : string) : option i32 =
+    := negative = sm'::length t > 1i32 && sm'::substring 0i32 1i32 t = "-"
+    := digits = ? negative ?> sm'::substring 1i32 (sm'::length t - 1i32) t |: t
+    ? is_digits digits && sm'::length digits <= 6i32
+    ?> convert::try_convert digits |> optionm::map (\ (y : i32) => ? negative ?> 0i32 - y |: y)
+    |: None
+
+:= gregorian_query (t : string) : option day_number =
+    := n = sm'::length t
+    ? n >= 7i32 && n <= 13i32 && sm'::substring (n - 6i32) 1i32 t = "-" && sm'::substring (n - 3i32) 1i32 t = "-"
+    ?> year_of_text (sm'::substring 0i32 (n - 6i32) t) |> optionm::bind (\ (y : i32) => ymd_query (Some y) (convert::try_convert (sm'::substring (n - 5i32) 2i32 t)) (convert::try_convert (sm'::substring (n - 2i32) 2i32 t)))
+    |: None
+
+:= key_step (k : key_event) (page : i32) : i32 =
+    ?= k::key ?|
+    | ArrowUp => ? k::shift ?> 0i32 - page |: 0i32 - 1i32
+    | ArrowDown => ? k::shift ?> page |: 1i32
+    | _ => 0i32
+
+:= search_hits (query : string) : list (string * day_number) =
+    := t = sm'::trim query
+    ?= gregorian_query t ?|
+    | Some d => [ "Gregorian", d ]
+    | None =>
+        ? is_digits t
+        ?> convert::try_convert t |> optionm::map (\ (n : i32) => [ "MJD", day_number n ]) |> optionm'::default_value []
+        |: ?= value_of_code t ?|
+            | Some v => ? v > 0i32 ?> seed_variants () |> listm::map (\ (x : w43_variant) => variant_name x, variant_day x v) |: []
+            | None => []
+
+:= hit_text (h : string * day_number) : string =
+    := name, d = h
+    name ++# " -> " ++# gregorian_text d
+
+:= window_cap () : i32 = 24i32
+
+:= grow_step () : i32 = 3i32
+
+:= month_key (d : day_number) : i32 =
+    := y, m, _ = gregorian_of_mjd d
+    y * 12i32 + m - 1i32
+
+:= month_year (mk : i32) : i32 = calendar_axis::fdiv mk 12i32
+
+:= month_number (mk : i32) : i32 = calendar_axis::fmod mk 12i32 + 1i32
+
+:= month_days (mk : i32) : i32 = calendar_axis::month_length (month_year mk) (month_number mk)
+
+:= month_first (mk : i32) : option day_number = mjd_of_gregorian (month_year mk) (month_number mk) 1i32
+
+:= weekday_of (d : day_number) : i32 = positive_mod (mjd_value d - 4i32) 7i32
+
+:= month_names () : list string = [ "January"; "February"; "March"; "April"; "May"; "June"; "July"; "August"; "September"; "October"; "November"; "December" ]
+
+:= weekday_names () : list string = [ "Su"; "Mo"; "Tu"; "We"; "Th"; "Fr"; "Sa" ]
+
+:= in_month (mk : i32) (mjd : i32) : bool = month_key (day_number mjd) = mk
+
+:= around (st : cal_state) (mjd : i32) : cal_state =
+    := mk = month_key (day_number mjd)
+    ? mk >= st::first && mk <= st::last ?> st |: { st with first = mk; last = mk + 11i32 }
+
+:= select_day (st : cal_state) (mjd : i32) : cal_state = around { st with selected = mjd } mjd
+
+:= grow_up (st : cal_state) : cal_state =
+    := first = st::first - grow_step ()
+    := last = ? st::last - first + 1i32 > window_cap () ?> first + window_cap () - 1i32 |: st::last
+    { st with first = first; last = last }
+
+:= grow_down (st : cal_state) : cal_state =
+    := last = st::last + grow_step ()
+    := first = ? last - st::first + 1i32 > window_cap () ?> last - window_cap () + 1i32 |: st::first
+    { st with first = first; last = last }
+
+:= grow (side : i32) (st : cal_state) : cal_state = ? side < 0i32 ?> grow_up st |: ? side > 0i32 ?> grow_down st |: st
+
+:= apply_search (st : cal_state) (query : string) : cal_state =
+    ?= search_hits query ?|
+    | (_, d) :: _ =>
+        := note = search_hits query |> listm::map hit_text |> listm::fold (\ (acc : string) (x : string) => ? acc = "" ?> x |: acc ++# "; " ++# x) ""
+        select_day { st with hits = note } (mjd_value d)
+    | [] => { st with hits = "no match: type a date as Y-MM-DD (any year up to 6 digits, a leading minus for astronomical years before 1 CE, 0 = 1 BCE), an MJD number or a W43 code" }
+
+:= cal_start () : cal_state = around { first = 0i32; last = 0i32 - 1i32; selected = 61387i32; today = 61387i32; visible = false; hits = "" } 61387i32
+
+:= tab_start () : tab_model = { cal = cal_start (); query = "" }
+
+:= tab_signal () : signal tab_model cal_state =
+    signal
+        {
+            id = 41i32
+            read = \ (x : tab_model) => x::cal
+            write = \ (x : tab_model) (v : cal_state) => { x with cal = v }
+            lineage = []
+        }
+
+:= query_signal () : signal tab_model string =
+    signal
+        {
+            id = 42i32
+            read = \ (x : tab_model) => x::query
+            write = \ (x : tab_model) (v : string) => { x with query = v }
+            lineage = []
+        }
+
+:= month_items (st : cal_state) : list (i32 * i32 * i32) = listm::init (st::last - st::first + 1i32) (\ (i : i32) => st::first + i, st::selected, st::today)
+
+:= month_item_key ((mk, sel, today) : i32 * i32 * i32) : string =
+    sm'::obj_to_string mk ++# "|" ++# (? in_month mk sel ?> sm'::obj_to_string sel |: "") ++# "|" ++# (? in_month mk today ?> sm'::obj_to_string today |: "")
+
+:= mjd_variant () : w43_variant = w43_variant { name = "MJD"; epoch_mjd = 0i32; first_day = DayZero; anchor = "2026-12-13 = X8Q" }
+
+:= stalingrad_variant () : w43_variant = w43_variant { name = "Stalingrad"; epoch_mjd = 30757i32; first_day = DayZero; anchor = "2026-12-12 = GOD" }
+
+:= ef_sheet_text (d : day_number) : string = ef_day_text d
+
+:= day_line \* m. (cls : string) (body : string) : view m phrasing = el (Basic SpanTag) [ Class cls ] [ text body ]
+
+:= month_title (mk : i32) : string =
+    := name = nth_name (month_names ()) (month_number mk - 1i32) ++# " " ++# sm'::obj_to_string (month_year mk)
+    ?= month_first mk ?|
+    | Some d => name ++# " · year " ++# year_code d ++# " · W43 " ++# (variant_code (mjd_variant ()) d |> optionm'::default_value "-") ++# " · " ++# ef574_text d ++# " · " ++# maya_text d
+    | None => name
+
+:= year_banner_text (mk : i32) : string =
+    ?= month_first mk ?|
+    | Some _ =>
+        := e = month_year mk + 57400i32
+        := y = month_year mk
+        := true_day = computed_zenith_mjd y - year_start_mjd FixedFifthOfFebruary y + 5i32
+        := note = ? true_day = 5i32 ?> "" |: " (the computed zenith this year: " ++# sm'::obj_to_string true_day ++# " February)"
+        sm'::obj_to_string y ++# " · year " ++# (code_of_value e |> optionm'::default_value "-") ++# " (EF " ++# sm'::obj_to_string (e / 1000i32) ++# "." ++# pad 3i32 (e % 1000i32) ++# ") opens on 5 February, the Brasília zenith" ++# note
+    | None => sm'::obj_to_string (month_year mk)
+
+:= year_banner \* m. (mk : i32) : view m flow = el (Basic ParaTag) [ Class "cal-year" ] [ text (year_banner_text mk) ]
+
+:= banner_keys (mk : i32) : list i32 = ? month_number mk = 1i32 ?> [ mk ] |: []
+
+:= day_class (mjd : i32) (sel : i32) (today : i32) : string =
+    "cal-day" ++# (? mjd = today ?> " cal-today" |: "") ++# (? mjd = sel ?> " cal-selected" |: "")
+
+:= zenith_line \* m. (t : string) : view m phrasing = el (Basic SpanTag) [ Class "cal-d-efz-text" ] [ text t ]
+
+:= mark_badge \* m. (k : day_mark) : view m phrasing = el (Basic SpanTag) [ Class ("cal-mark cal-mark-" ++# k::kind) ] [ text k::glyph ]
+
+:= day_cell \* m. (s : signal m cal_state) (sel : i32) (today : i32) (mjd : i32) : view m phrasing =
+    := _, _, dd = gregorian_of_mjd (day_number mjd)
+    on_click (\ g => := now = get g s in set g s { now with selected = mjd }) (el (Extra ButtonTag) [ Class (day_class mjd sel today) ] [
+        day_line "cal-dnum" (sm'::obj_to_string dd)
+        day_line "cal-d-mjd" ("MJD " ++# sm'::obj_to_string mjd)
+        day_line "cal-d-w43" ("W43 " ++# (variant_code (mjd_variant ()) (day_number mjd) |> optionm'::default_value "-"))
+        day_line "cal-d-stal" ("Stal " ++# (variant_code (stalingrad_variant ()) (day_number mjd) |> optionm'::default_value "-"))
+        day_line "cal-d-ef" ("EF " ++# ef_sheet_text (day_number mjd))
+        el (Basic SpanTag) [ Class "cal-d-efz" ] [ each_by (\ _ => zenith_differs (day_number mjd)) (\ (t : string) => t) zenith_line ]
+        day_line "cal-d-lc" (long_count_text (maya_count (gmt_correlation ()) (day_number mjd)))
+        day_line "cal-d-tz" (tzolkin_text (maya_count (gmt_correlation ()) (day_number mjd)) ++# " · " ++# haab_text (maya_count (gmt_correlation ()) (day_number mjd)))
+        el (Basic SpanTag) [ Class "cal-marks" ] [ each_by (\ _ => badges_on mjd) (\ (k : day_mark) => k::kind) mark_badge ]
+    ])
+
+:= blank_cell \* m. (_ : i32) : view m phrasing = el (Basic SpanTag) [ Class "cal-blank" ] []
+
+:= weekday_cell \* m. (name : string) : view m phrasing = el (Basic SpanTag) [ Class "cal-wd" ] [ text name ]
+
+:= blank_keys (mk : i32) : list i32 =
+    ?= month_first mk ?|
+    | Some d => listm::init (weekday_of d) (\ (i : i32) => i)
+    | None => []
+
+:= day_keys (mk : i32) : list i32 =
+    ?= month_first mk ?|
+    | Some d => listm::init (month_days mk) (\ (i : i32) => mjd_value d + i)
+    | None => []
+
+:= month_block \* m. (s : signal m cal_state) ((mk, sel, today) : i32 * i32 * i32) : view m flow =
+    el (Basic DivTag) [ Class "cal-month" ] [
+        each_by (\ _ => banner_keys mk) (\ (k : i32) => "y" ++# sm'::obj_to_string k) year_banner
+        el (Basic ParaTag) [ Class "cal-month-title" ] [ text (month_title mk) ]
+        el (Basic ParaTag) [ Class "cal-grid" ] [
+            each_by (\ _ => weekday_names ()) (\ (w : string) => "w" ++# w) weekday_cell
+            each_by (\ _ => blank_keys mk) (\ (i : i32) => "b" ++# sm'::obj_to_string i) blank_cell
+            each_by (\ _ => day_keys mk) (\ (n : i32) => "d" ++# sm'::obj_to_string n) (day_cell s sel today)
+        ]
+    ]
+
+:= fill_class (p : cycle_position) : string =
+    := bucket : i32 = conv (progress p * 20.0)
+    "cal-fill cal-fill-" ++# sm'::obj_to_string (bucket * 5i32)
+
+:= position_text (p : cycle_position) : string =
+    "day " ++# sm'::obj_to_string (p::day_in + 1i32) ++# " of " ++# sm'::obj_to_string p::length ++# " · " ++# sm'::obj_to_string p::to_next ++# (? p::to_next = 1i32 ?> " day to the next" |: " days to the next")
+
+:= cycle_row \* m. (d : cycle_day) (c : cycle) : view m flow =
+    := p = position_of c d
+    el (Basic DivTag) [ Class "cal-cycle" ] [
+        el (Basic ParaTag) [ Class "cal-cycle-name" ] [ text (c::name ++# " · " ++# c::family) ]
+        el (Basic ParaTag) [ Class "cal-cycle-pos" ] [ text (position_text p) ]
+        el (Basic DivTag) [ Class "cal-bar" ] [ el (Basic DivTag) [ Class (fill_class p) ] [] ]
+    ]
+
+:= mark_text (d : cycle_day) (m : day_mark) : string =
+    := today = ? marks_day m d ?> "today, and " |: ""
+    ?= days_to_next m d ?|
+    | Some n => m::glyph ++# " " ++# m::name ++# ": " ++# today ++# (? n = 1i32 ?> "next tomorrow" |: "next in " ++# sm'::obj_to_string n ++# " days")
+    | None => m::glyph ++# " " ++# m::name ++# ": " ++# today ++# "none in the next 4000 days"
+
+:= mark_row \* m. (d : cycle_day) (mk : day_mark) : view m flow = el (Basic ParaTag) [ Class "cal-mark-next" ] [ text (mark_text d mk) ]
+
+:= cycles_view \* m. (sel : i32) : view m flow =
+    := d = day_number sel
+    := heading = el (Basic ParaTag) [ Class "cal-cycles-title" ] [ text ("Cycles on " ++# gregorian_text d ++# " · MJD " ++# sm'::obj_to_string sel) ]
+    el (Basic DivTag) [ Class "cal-cycles" ] [
+        heading
+        each_by (\ _ => standard_marks ()) (\ (k : day_mark) => "m" ++# k::name) (mark_row (cycle_day_of sel))
+        each_by (\ _ => standard_cycles ()) (\ (c : cycle) => "c" ++# c::name) (cycle_row (cycle_day_of sel))
+    ]
+
+:= legend () : string =
+    "Each month shows its first day in W43 (the MJD in base 43, 0-9 A-Z a-g), EF574 (the Espiral-W stamp: its year starts on 5 February, the Brasília zenith, as Folha 1 Dia 1) and the Maya Long Count, beside the year code (the year plus 57400 in base 43: W60 is 2026); each January opens with a year banner. Glyphs mark special days: ⚔ a Stalingrad round (the count from 1943-02-02 ends in 0) and 🏛 its double round (00, every 1849 days); ◎ an MJD round and ⊚ its double round; 🎖 a Victory turn (the code ends in 43, like W43 = Victory Day 2021); 🪞 a mirror day (palindromic code); ☰ a triple day (like XXX); ✳ a 43-folded date (YYYYMMDD divides by 43); ⚓ an anchor day (2 February, 9 May); 🔗 the codec meeting (5 February, when the day codec equals the year codec); ☀ the Brasília zenith (5 February and 5 November, the metrônomo Brasília). The EF574 year has 14 sheets (folhas) of 26 days counted from 5 February, then one Dia-Eixo (two when the year holds 29 February); its year number and year code also turn on 5 February, so 1 January 2026 is still W5g. A ☀ line shows the stamp under the computed zenith (the day whose solar noon is nearest the true zenith passage over Brasília) wherever it differs from the canonical 5 February. Click a day to see how far it sits inside every cycle, how many days remain to the next boundary and when each mark comes next. Scroll to load more months; weeks start on Sunday; the arrow keys in the search box move the selected day (Shift moves a week)."
+
+:= hits_of (st : cal_state) : list string = ? st::hits = "" ?> [] |: [ st::hits ]
+
+:= body \* m. (s : signal m cal_state) (q : signal m string) (_ : cal_state) : view m flow =
+    el (Basic DivTag) [ Class "calendar-tab" ] [
+        el (Basic ParaTag) [ Class "cal-controls" ] [
+            on_keyup (\ k g => := now = get g s in set g s (select_day now (now::selected + key_step k 7i32))) (on_change (\ e g => set g s (apply_search (get g s) e::value)) (input_of q))
+            on_click (\ g => := now = get g s in set g s (select_day now now::today)) (el (Extra ButtonTag) [ Class "chip" ] [ text "today" ])
+        ]
+        each_by (\ g => hits_of (get g s)) (\ (h : string) => h) (\ (h : string) => el (Basic ParaTag) [ Class "cal-hits" ] [ text h ])
+        el (Basic DivTag) [ Class "cal-layout" ] [
+            on_edge (\ e g => set g s (grow e::side (get g s))) (el (Basic DivTag) [ Class "cal-months" ] [ each_by (\ g => month_items (get g s)) month_item_key (month_block s) ])
+            each_by (\ g => := st = get g s in [ st::selected ]) (\ (n : i32) => sm'::obj_to_string n) cycles_view
+        ]
+        el (Basic ParaTag) [ Class "cal-legend" ] [ text (legend ()) ]
+        el (Basic ParaTag) [ Class "cal-eli5" ] [ text (maya_eli5 ()) ]
+    ]
+
+:= shown (st : cal_state) : list cal_state = ? st::visible ?> [ st ] |: []
+
+:= tab_view () : view tab_model flow =
+    el (Basic DivTag) [ Class "calendar-panel" ] [ each_by (\ g => shown (get g (tab_signal ()))) (\ (_ : cal_state) => "open") (body (tab_signal ()) (query_signal ())) ]
+
+:= web_start () : () =
+    backend_switch {
+        TypeScript = \ () => ()
+        Rust = \ () =>
+            global """
+                #[cfg(target_arch = "wasm32")]
+                #[wasm_bindgen::prelude::wasm_bindgen(start)]
+                pub fn web_start() { spiral_main(); }
+                """
+    }
+
+:= on_visible (shown_now : bool) (h : graph tab_model) : graph tab_model =
+    := c = tab_signal ()
+    := st = get h c
+    set h c { st with visible = shown_now }
+
+:= on_open (_ : string) (h : graph tab_model) : graph tab_model = on_visible true h
+
+:= on_close (_ : string) (h : graph tab_model) : graph tab_model = on_visible false h
+
+:= on_today (text : string) (h : graph tab_model) : graph tab_model =
+    := c = tab_signal ()
+    := st = get h c
+    ?= convert::try_convert (sm'::trim text) ?|
+    | Some (n : i32) => set h c (select_day { st with today = n } n)
+    | None => h
+
+///> rust
+:# the_anchors_land_on_their_codes =
+    := mjd = w43_variant { name = "MJD"; epoch_mjd = 0i32; first_day = DayZero; anchor = "" }
+    := stalingrad = w43_variant { name = "Stalingrad"; epoch_mjd = 30757i32; first_day = DayZero; anchor = "" }
+    := at = dyn (\ (v : w43_variant) (y : i32) (m : i32) (d : i32) => mjd_of_gregorian y m d |> optionm::bind (variant_code v))
+    (at mjd 2026i32 12i32 13i32, at mjd 2021i32 5i32 9i32, at mjd 1943i32 2i32 2i32, at stalingrad 2026i32 12i32 12i32, at stalingrad 2026i32 12i32 13i32, at stalingrad 2022i32 2i32 24i32)
+    |> _assert_eq (Some "X8Q", Some "W43", Some "GRC", Some "GOD", Some "GOE", Some "FQO")
+
+///> rust
+:# the_mjd_of_the_anchor_day_is_61387_and_far_dates_round_trip =
+    := far = mjd_of_gregorian 9999i32 12i32 31i32 |> optionm::map gregorian_of_mjd
+    := early = mjd_of_gregorian 1i32 1i32 1i32 |> optionm::map gregorian_of_mjd
+    (mjd_of_gregorian 2026i32 12i32 13i32 |> optionm::map mjd_value, far, early) |> _assert_eq (Some 61387i32, Some (9999i32, 12i32, 31i32), Some (1i32, 1i32, 1i32))
+
+///> rust
+:# a_day_count_at_or_below_zero_has_no_code =
+    := mjd = w43_variant { name = "MJD"; epoch_mjd = 0i32; first_day = DayZero; anchor = "" }
+    (variant_code mjd (day_number 0i32), variant_code mjd (day_number (0i32 - 5i32)), code_of_value 1i32) |> _assert_eq (None, None, Some "1")
+
+///> rust
+:# the_ef574_stamps_reproduce_the_canonical_espiral_w_examples_from_5_february =
+    := at = dyn (\ (y : i32) (m : i32) (d : i32) => mjd_of_gregorian y m d |> optionm::map ef574_text)
+    := code_on = dyn (\ (y : i32) (m : i32) (d : i32) => mjd_of_gregorian y m d |> optionm::map year_code)
+    (at 2025i32 12i32 14i32, at 2025i32 12i32 25i32, at 2026i32 1i32 1i32, at 2026i32 2i32 4i32, at 2026i32 2i32 5i32)
+    |> _assert_eq (Some "EF 59.425 F13 D01", Some "EF 59.425 F13 D12", Some "EF 59.425 F13 D19", Some "EF 59.425 Dia-Eixo 1", Some "EF 59.426 F01 D01")
+    (at 1943i32 5i32 1i32, at 1960i32 4i32 21i32, at 2025i32 11i32 5i32, at 2026i32 2i32 25i32)
+    |> _assert_eq (Some "EF 59.343 F04 D08", Some "EF 59.360 F03 D25", Some "EF 59.425 F11 D14", Some "EF 59.426 F01 D21")
+    (code_on 1943i32 5i32 1i32, code_on 1960i32 4i32 21i32, code_on 2026i32 1i32 1i32, code_on 2026i32 2i32 5i32)
+    |> _assert_eq (Some "W43", Some "W4K", Some "W5g", Some "W60")
+
+///> rust
+:# search_parses_each_system =
+    := first = dyn (\ (q : string) => search_hits q |> listm::map (\ (h : string * day_number) => := _, d = h in mjd_value d))
+    (first "2026-12-13", first "61387", first "X8Q", first "2026-13-40") |> _assert_eq ([ 61387i32 ], [ 61387i32 ], [ 61387i32; 92144i32 ], [])
+
+///> rust
+:# long_and_negative_years_are_searched_and_arrows_step =
+    := q = dyn (\ (t : string) => gregorian_query t |> optionm::map gregorian_text)
+    := span = gregorian_query "12026-06-01" |> optionm::bind (\ (a : day_number) => gregorian_query "2026-06-01" |> optionm::map (\ (b : day_number) => mjd_value a - mjd_value b))
+    := up = { key = ArrowUp; shift = false; ctrl = false; alt = false }
+    := down_page = { key = ArrowDown; shift = true; ctrl = false; alt = false }
+    (q "12026-06-01", q "-500-03-01", q "0-01-01", span, q "1234567-01-01", key_step up 14i32, key_step down_page 14i32)
+    |> _assert_eq (Some "12026-06-01", Some "-500-03-01", Some "0-01-01", Some 3652425i32, None, 0i32 - 1i32, 14i32)
+
+///> rust
+:# a_search_selects_the_day_and_moves_the_window_and_the_loader_shows_and_hides_it =
+    := st = apply_search (cal_start ()) "1943-02-02"
+    := opened = on_open "" (ui_signals::empty (tab_start ()))
+    := closed = on_close "" opened
+    := a = ui_signals::get opened (tab_signal ())
+    := b = ui_signals::get closed (tab_signal ())
+    (st::selected, in_month st::first 30757i32 || in_month (st::first + 3i32) 30757i32, st::last - st::first + 1i32, a::visible, b::visible)
+    |> _assert_eq (30757i32, true, 12i32, true, false)
+
+///> rust
+:# december_2026_starts_on_a_tuesday_counted_from_sunday_and_february_2024_has_29_days =
+    := dec = 2026i32 * 12i32 + 11i32
+    := feb = 2024i32 * 12i32 + 1i32
+    (month_first dec |> optionm::map weekday_of, month_days dec, month_days feb, month_number dec, month_year (0i32 - 1i32), month_number (0i32 - 1i32))
+    |> _assert_eq (Some 2i32, 31i32, 29i32, 12i32, 0i32 - 1i32, 12i32)
+
+///> rust
+:# a_day_box_reads_every_system_on_2026_12_13 =
+    := d = day_number 61387i32
+    := n = maya_count (gmt_correlation ()) d
+    (variant_code (mjd_variant ()) d, variant_code (stalingrad_variant ()) d, ef_sheet_text d, long_count_text n, tzolkin_text n ++# " · " ++# haab_text n, weekday_names () |> listm'::try_item_ 0i32)
+    |> _assert_eq (Some "X8Q", Some "GOE", "F12 D26", "13.0.14.3.5", "13 Chikchan · 18 Mak", Some "Su")
+
+///> rust
+:# the_days_after_folha_14_are_the_dia_eixo_and_a_leap_span_has_two =
+    := at = dyn (\ (y : i32) (m : i32) (d : i32) => mjd_of_gregorian y m d |> optionm::map ef_day_text)
+    (at 2026i32 2i32 3i32, at 2026i32 2i32 4i32, at 2025i32 2i32 3i32, at 2025i32 2i32 4i32, mjd_of_gregorian 2025i32 2i32 4i32 |> optionm::map ef574_text)
+    |> _assert_eq (Some "F14 D26", Some "Dia-Eixo 1", Some "Dia-Eixo 1", Some "Dia-Eixo 2", Some "EF 59.424 Dia-Eixo 2")
+
+///> rust
+:# the_computed_zenith_shows_beside_the_canon_only_where_they_differ =
+    := at = dyn (\ (y : i32) (m : i32) (d : i32) => mjd_of_gregorian y m d |> optionm::map zenith_differs)
+    (at 1960i32 4i32 21i32, at 2025i32 12i32 25i32, at 1943i32 5i32 1i32)
+    |> _assert_eq (Some [ "☀ F03 D24" ], Some [], Some [ "☀ F04 D07" ])
+
+///> rust
+:# the_year_code_heads_each_title_and_january_opens_with_a_banner =
+    := jan = 2027i32 * 12i32
+    := dec = 2026i32 * 12i32 + 11i32
+    (year_banner_text jan, listm::length (banner_keys jan), listm::length (banner_keys dec), sm'::starts_with "December 2026 · year W60 · W43 X8E" (month_title dec), sm'::starts_with "January 2027 · year W60 ·" (month_title jan))
+    |> _assert_eq ("2027 · year W61 (EF 59.427) opens on 5 February, the Brasília zenith", 1i32, 0i32, true, true)
+
+///> rust
+:# the_window_grows_at_either_edge_and_never_holds_more_than_24_months =
+    := st = cal_start ()
+    := up = grow (0i32 - 1i32) st
+    := down = grow 1i32 st
+    := full = grow (0i32 - 1i32) (grow (0i32 - 1i32) (grow (0i32 - 1i32) (grow (0i32 - 1i32) (grow 1i32 st))))
+    := same = grow 0i32 st
+    (up::first - st::first, up::last - st::last, down::last - st::last, full::last - full::first + 1i32, same::first = st::first)
+    |> _assert_eq (0i32 - 3i32, 0i32, 3i32, 24i32, true)
+
+///> rust
+:# a_month_key_changes_only_when_the_selection_or_today_enters_or_leaves_it =
+    := dec = 2026i32 * 12i32 + 11i32
+    (month_item_key (dec, 61387i32, 61387i32), month_item_key (dec, 61388i32, 61387i32), month_item_key (dec, 61500i32, 61387i32), month_item_key (dec, 61600i32, 61600i32))
+    |> _assert_eq ("24323|61387|61387", "24323|61388|61387", "24323||61387", "24323||")
+
+///> rust
+:# the_maya_counts_match_the_gmt_anchors =
+    := at = dyn (\ (y : i32) (m : i32) (d : i32) => mjd_of_gregorian y m d |> optionm::map maya_text)
+    := zero = day_number (584283i32 - 2400001i32)
+    (at 2012i32 12i32 21i32, maya_text zero) |> _assert_eq (Some "Maya 13.0.0.0.0 4 Ajaw 3 K'ank'in", "Maya 0.0.0.0.0 4 Ajaw 8 Kumk'u")
+
+:= main () : i32 =
+    web_start ()
+    := g = empty (tab_start ())
+    := t = new_table (node_by_id "calendar-tab")
+    := s = start_app g (mount g 0i32 (tab_view ()) (start ())) t
+    on_custom s "open" on_open
+    on_custom s "close" on_close
+    on_custom s "today" on_today
+    0i32

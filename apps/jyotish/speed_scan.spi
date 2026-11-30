@@ -1,0 +1,84 @@
+///- --package .
+:# speed_scan static =
+    :< testing
+
+:< sm'_operators
+:< astro
+:< spk_daf
+:< spk_file
+:< global_school
+
+:= wrapped_gap (a : f64) (b : f64) : f64 = abs (wrap (b - a + 180.0) 360.0 - 180.0)
+
+:~ ^ zip_max (xs : list f64) (ys : list f64) : list f64 =
+    ?= xs ?|
+    | x :: rest =>
+        ?= ys ?|
+        | y :: more => (? y > x ?> y |: x) :: zip_max rest more
+        | [] => []
+    | [] => []
+
+:= rates_between (dt : f64) (before : chart_positions) (after : chart_positions) : list f64 =
+    all_bodies () |> listm::map (\ (b : body) => wrapped_gap (longitude_of b before) (longitude_of b after) / dt)
+
+:~ ^ scan_steps (chart_at : f64 -> option chart_positions) (t : f64) (dt : f64) (left : i32) (prev : chart_positions)
+    (acc : list f64)
+    : option (list f64)
+    =
+    ? left <= 0i32
+    ?> Some acc
+    |:
+        ?= chart_at (t + dt) ?|
+        | Some c => scan_steps chart_at (t + dt) dt (left - 1i32) c (zip_max acc (rates_between dt prev c))
+        | None => None
+
+:= scan_year (chart_at : f64 -> option chart_positions) (dt : f64) (acc : option (list f64)) (year : i32)
+    : option (list f64)
+    =
+    := start = 2451544.5 + 365.25 * (conv (year - 2000i32) : f64)
+    := steps : i32 = conv (365.25 / dt)
+    ?= acc ?|
+    | Some so_far =>
+        chart_at start |> optionm::bind (\ (c : chart_positions) => scan_steps chart_at start dt (dyn steps) c so_far)
+    | None => None
+
+:~ ^ years_from (first : i32) (last : i32) : list i32 =
+    ? first > last ?> [] |: first :: years_from (first + 1i32) last
+
+:= cap_line (pair : body * f64) : string =
+    := b, measured = pair
+    := cap = speed_value (peak_speed_of b)
+    := verdict = ? measured * 1.02 < cap ?> "PASS" |: "FAIL"
+    := head = "SPEED " ++#? body_rank b ++# " measured=" ++#? measured ++# " with_2pct_margin=" ++#? measured * 1.02
+    head ++# " must_be_below_cap=" ++#? cap ++# " " ++# verdict
+
+:= holds (pair : body * f64) : bool =
+    := b, measured = pair
+    measured * 1.02 < speed_value (peak_speed_of b)
+
+:~ ^ zip_bodies (bs : list body) (xs : list f64) : list (body * f64) =
+    ?= bs ?|
+    | b :: rest =>
+        ?= xs ?|
+        | x :: more => (b, x) :: zip_bodies rest more
+        | [] => []
+    | [] => []
+
+:= main () : i32 =
+    ?= env::try_get_environment_variable "SPIRAL_DE440S" |> optionm::bind ephemeris_at ?|
+    | Some d =>
+        := zeros = all_bodies () |> listm::map (\ (_ : body) => 0.0)
+        := chart_at = dyn (\ (t : f64) => chart_from_file d t)
+        ?= years_from (dyn 1850i32) (dyn 2099i32) |> listm::fold (scan_year chart_at 0.25) (Some zeros) ?|
+        | Some peaks =>
+            := pairs = zip_bodies (all_bodies ()) peaks
+            pairs |> listm::iter (\ (p : body * f64) => console::write_line (cap_line p))
+            := all_hold = pairs |> listm::fold (\ (ok : bool) (p : body * f64) => ok && holds p) !+
+            console::write_line ("SPEEDS years=1850-2099 step_days=0.25 " ++# (? all_hold ?> "PASS" |: "FAIL"))
+            ? all_hold ?> 0i32 |: 1i32
+        | None =>
+            console::write_line "the de440s file does not cover 1850-2099"
+            1i32
+    | None =>
+        console::write_line "SPIRAL_DE440S must name a readable de440s.bsp"
+        1i32

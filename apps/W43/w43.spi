@@ -1,0 +1,374 @@
+:# w43 static =
+    :< testing
+
+:< sm'_operators
+
+:! year = i32
+
+:! offset = i32
+
+:! code = string
+
+:! mjd = i32
+
+:! date = i32 * i32 * i32
+
+:= canonical_offset () : offset = offset 57400i32
+
+:= alphabet () : string = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefg"
+
+:= year_number ((year y) : year) : i32 = y
+
+:= code_text ((code c) : code) : string = c
+
+:= mjd_number ((mjd m) : mjd) : i32 = m
+
+:= digit_char (d : i32) : string = sm'::substring d 1i32 (alphabet ())
+
+:= digit_value (c : string) : option i32 =
+    := at : i32 = sm'::index_of c (alphabet ())
+    ? at < 0i32 || not ((sm'::length c : i32) = 1i32) ?> None |: Some at
+
+:~ ^ base43_text (n : i32) (acc : string) : string =
+    ? n = 0i32 ?> acc |: base43_text (n / 43i32) (digit_char (n % 43i32) ++# acc)
+
+:= code_of_value (n : i32) : option code = ? n <= 0i32 ?> None |: Some (code (base43_text n ""))
+
+:~ ^ value_from (text : string) (i : i32) (acc : i32) : option i32 =
+    ? i >= (sm'::length text : i32)
+    ?> Some acc
+    |:
+        ?= digit_value (sm'::substring i 1i32 text) ?|
+        | Some d => value_from text (i + 1i32) (acc * 43i32 + d)
+        | None => None
+
+:= code_value ((code c) : code) : i32 =
+    ?= value_from c 0i32 0i32 ?|
+    | Some v => v
+    | None => failwith "a code holds only base-43 digits"
+
+:= code_of (text : string) : option code =
+    ? text = "" || sm'::starts_with "0" text
+    ?> None
+    |:
+        ?= value_from text 0i32 0i32 ?|
+        | Some _ => Some (code text)
+        | None => None
+
+:= encode_with ((offset o) : offset) ((year y) : year) : option code = code_of_value (y + o)
+
+:= encode (y : year) : option code = encode_with (canonical_offset ()) y
+
+:= decode_with ((offset o) : offset) (c : code) : year = year (code_value c - o)
+
+:= decode (c : code) : year = decode_with (canonical_offset ()) c
+
+:= next_code (c : code) : option code = code_of_value (code_value c + 1i32)
+
+:= previous_code (c : code) : option code = code_of_value (code_value c - 1i32)
+
+:= cycle43 ((year y) : year) : i32 =
+    := r = (y + 57400i32) % 43i32
+    ? r < 0i32 ?> r + 43i32 |: r
+
+:~ ^ power43 (k : i32) : i32 = ? k <= 0i32 ?> 1i32 |: 43i32 * power43 (k - 1i32)
+
+:= boundary_year (digits : i32) : year = year (power43 (digits - 1i32) - 57400i32)
+
+:= code_length (c : code) : i32 = sm'::length (code_text c)
+
+:= is_boundary (y : year) : bool =
+    ?= encode y, encode (year (year_number y - 1i32)) ?|
+    | Some here, Some before => not (code_length here = code_length before)
+    | _ => !-
+
+:= wrong_offset (c : code) (y : year) : bool = not (year_number (decode c) = year_number y)
+
+:= date_of (y : i32) (m : i32) (d : i32) : option date =
+    calendar_axis::gregorian_of y m d |> optionm::map (\ (_ : calendar_axis::gregorian) => date (y, m, d))
+
+:= mjd_of_date ((date (y, m, d)) : date) : mjd =
+    mjd (calendar_axis::mjd_value (calendar_axis::mjd_of_rd (calendar_axis::rata_die (calendar_axis::fixed_of y m d))))
+
+:= date_of_mjd ((mjd n) : mjd) : date =
+    date (calendar_axis::ymd (calendar_axis::rd_of_mjd (calendar_axis::mjd_day n)))
+
+:= date_parts ((date (y, m, d)) : date) : i32 * i32 * i32 = y, m, d
+
+:! qr_code = string
+
+:! days = i32
+
+:= qr_alphabet () : string = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ$*+-./:"
+
+:= qr_text ((qr_code c) : qr_code) : string = c
+
+:~ ^ translated_from (from : string) (to : string) (text : string) (i : i32) (acc : string) : string =
+    ? i >= (sm'::length text : i32)
+    ?> acc
+    |:
+        := at : i32 = sm'::index_of (sm'::substring i 1i32 text) from
+        translated_from from to text (i + 1i32) (acc ++# sm'::substring at 1i32 to)
+
+:= as_qr (c : code) : qr_code = qr_code (translated_from (alphabet ()) (qr_alphabet ()) (code_text c) 0i32 "")
+
+:= of_qr (q : qr_code) : option code = code_of (translated_from (qr_alphabet ()) (alphabet ()) (qr_text q) 0i32 "")
+
+:= mjd_of_code (c : code) : mjd = mjd (code_value c)
+
+:= date_of_code (c : code) : date = date_of_mjd (mjd_of_code c)
+
+:= code_of_date (d : date) : option code = code_of_value (mjd_number (mjd_of_date d))
+
+:= days_between (a : date) (b : date) : days = days (mjd_number (mjd_of_date b) - mjd_number (mjd_of_date a))
+
+:= days_number ((days n) : days) : i32 = n
+
+:= code_of_days ((days n) : days) : option code = code_of_value n
+
+:= on (y : i32) (m : i32) (d : i32) : date =
+    ?= date_of y m d ?|
+    | Some x => x
+    | None => failwith "a calendar date"
+
+:= day_of_year ((date (y, m, d)) : date) : i32 =
+    mjd_number (mjd_of_date (date (y, m, d))) - mjd_number (mjd_of_date (date (y, 1i32, 1i32))) + 1i32
+
+:= code_of_day (d : date) : option code =
+    := y, _, _ = date_parts d
+    code_of_value (y + 57364i32 + day_of_year d)
+
+:~ ^ days_coded_from (target : i32) (y : i32) (last : i32) (acc : list date) : list date =
+    ? y > last
+    ?> listm::rev acc
+    |:
+        := wanted = target - 57364i32 - y
+        := first = on y 1i32 1i32
+        := candidate = date_of_mjd (mjd (mjd_number (mjd_of_date first) + wanted - 1i32))
+        := cy, _, _ = date_parts candidate
+        days_coded_from target (y + 1i32) last (? wanted >= 1i32 && cy = y ?> candidate :: acc |: acc)
+
+:= days_with_code (c : code) (from_year : i32) (to_year : i32) : list date =
+    days_coded_from (code_value c) from_year to_year []
+
+:= code_or_empty (c : option code) : string =
+    ?= c ?|
+    | Some k => code_text k
+    | None => ""
+
+///> rust
+///> zig
+:# nineteen_forty_three_is_w43 =
+    := text_of (y : i32) : string = code_or_empty (encode (year y))
+    (text_of 1943i32, text_of 2026i32, text_of 22107i32) |> _assert_eq ("W43", "W60", "1000")
+
+///> rust
+///> zig
+:# decoding_inverts_encoding =
+    ?= code_of "W43" ?|
+    | Some c => year_number (decode c) |> _assert_eq 1943i32
+    | None => failwith "W43 is a code"
+
+///> rust
+:# only_canonical_base43_text_is_a_code =
+    (code_of "w43", code_of "0W43", code_of "", code_of "Wfg" |> optionm::map code_text)
+    |> _assert_eq (None, None, None, Some "Wfg")
+
+///> rust
+:# successor_and_predecessor_carry_across_digits =
+    ?= code_of "W43", code_of "Wfg" ?|
+    | Some w, Some top =>
+        (code_or_empty (next_code w), code_or_empty (previous_code w), code_or_empty (next_code top))
+        |> _assert_eq ("W44", "W42", "Wg0")
+    | _ => failwith "both are codes"
+
+///> rust
+///> zig
+:# cycle_and_boundaries =
+    (cycle43 (year 1943i32), year_number (boundary_year 4i32), is_boundary (year 22107i32), is_boundary (year 1943i32))
+    |> _assert_eq (3i32, 22107i32, !+, !-)
+
+///> rust
+:# a_wrong_offset_shifts_the_code_and_is_detected =
+    ?= encode_with (offset 57401i32) (year 1943i32) ?|
+    | Some shifted =>
+        (code_text shifted, wrong_offset shifted (year 1943i32)) |> _assert_eq ("W44", !+)
+    | None => failwith "a positive value encodes"
+
+///> rust
+///> zig
+:# mjd_57400_is_2016_01_13_and_dates_round_trip =
+    := epoch = date_parts (date_of_mjd (mjd 57400i32))
+    epoch |> _assert_eq (2016i32, 1i32, 13i32)
+    ?= date_of 2026i32 11i32 20i32, date_of 1i32 1i32 1i32, date_of 1858i32 11i32 17i32 ?|
+    | Some today, Some first, Some zero =>
+        (mjd_number (mjd_of_date today), mjd_number (mjd_of_date first), mjd_number (mjd_of_date zero))
+        |> _assert_eq (61364i32, -678575i32, 0i32)
+    | _ => failwith "all three are calendar dates"
+
+///> rust
+:# february_29_exists_only_in_leap_years =
+    (date_of 2024i32 2i32 29i32 |> optionm::map date_parts, date_of 1900i32 2i32 29i32 |> optionm::map date_parts)
+    |> _assert_eq (Some (2024i32, 2i32, 29i32), None)
+
+///> rust
+:# read_as_an_mjd_w43_is_victory_day_2021 =
+    ?= code_of "W43", code_of "W66", code_of "W5G" ?|
+    | Some w43, Some w66, Some w5g =>
+        (date_parts (date_of_code w43), date_parts (date_of_code w66), date_parts (date_of_code w5g))
+        |> _assert_eq ((2021i32, 5i32, 9i32), (2021i32, 8i32, 6i32), (2021i32, 7i32, 4i32))
+    | _ => failwith "all three are codes"
+
+///> rust
+:# the_book_codes_that_hold =
+    := stalingrad = on 1943i32 2i32 2i32
+    := since_stalingrad (y : i32) (m : i32) (d : i32) : days = days_between stalingrad (on y m d)
+    (code_or_empty (code_of_date stalingrad), code_or_empty (code_of_days (since_stalingrad 2022i32 2i32 24i32)))
+    |> _assert_eq ("GRC", "FQO")
+    := to_brics = code_or_empty (code_of_days (since_stalingrad 2009i32 6i32 16i32))
+    (to_brics, days_number (since_stalingrad 1943i32 5i32 1i32)) |> _assert_eq ("D4W", 88i32)
+    ?= code_of_value 57400i32 ?|
+    | Some k =>
+        (code_text k, qr_text (as_qr k), date_parts (date_of_code k))
+        |> _assert_eq ("V1c", "V1+", (2016i32, 1i32, 13i32))
+    | None => failwith "57400 encodes"
+
+///> rust
+:# the_book_codes_that_do_not_hold =
+    code_or_empty (code_of_date (on 2022i32 2i32 24i32)) |> _assert_eq "WAa"
+    ?= code_of "W4g" ?|
+    | Some w4g => year_number (decode w4g) |> _assert_eq 1982i32
+    | None => failwith "W4g is a code"
+    := of_year (y : i32) : string = code_or_empty (encode (year y))
+    (of_year 1961i32, of_year 2022i32, code_of "W5y" |> optionm::map code_text) |> _assert_eq ("W4L", "W5d", None)
+    mjd_number (mjd_of_date (on 1945i32 5i32 9i32)) |> _assert_eq 31584i32
+
+///> rust
+:# qr_codes_round_trip_through_the_canonical_alphabet =
+    ?= code_of "WAa" ?|
+    | Some c =>
+        := q = as_qr c
+        (qr_text q, of_qr q |> optionm::map code_text) |> _assert_eq ("WA$", Some "WAa")
+    | None => failwith "WAa is a code"
+
+///> rust
+:# the_vault_clojure_day_codec_reproduces_its_recorded_output =
+    := day (y : i32) (m : i32) (d : i32) : string = code_or_empty (code_of_day (on y m d))
+    (day 2026i32 6i32 14i32, day 2026i32 6i32 1i32, day 2026i32 7i32 4i32, day 2026i32 6i32 7i32)
+    |> _assert_eq ("W90", "W8U", "W9K", "W8a")
+
+///> rust
+:# on_february_fifth_the_day_codec_equals_the_year_codec =
+    := fifth = on 1943i32 2i32 5i32
+    (code_or_empty (code_of_day fifth), code_or_empty (encode (year 1943i32)), day_of_year fifth)
+    |> _assert_eq ("W43", "W43", 36i32)
+
+///> rust
+:# a_day_code_names_a_diagonal_of_dates_not_one_date =
+    ?= code_of "W43" ?|
+    | Some c =>
+        := found = days_with_code c 1940i32 1980i32
+        := parts = listm::map date_parts found
+        (listm::length found : i32, listm'::try_item_ 0i32 parts, listm'::try_item_ 38i32 parts)
+        |> _assert_eq (39i32, Some (1940i32, 2i32, 8i32), Some (1978i32, 1i32, 1i32))
+    | None => failwith "W43 is a code"
+
+///> rust
+:# a_qr_code_is_not_a_canonical_code fails "Unification" =
+    ?= code_of "W43" ?|
+    | Some c => decode (as_qr c) |> ignore
+    | None => ()
+
+///> rust
+:# days_are_not_an_mjd fails "Unification" =
+    date_of_mjd (days_between (on 1943i32 2i32 2i32) (on 2022i32 2i32 24i32)) |> ignore
+
+///> rust
+:# an_mjd_is_not_a_year fails "Unification" =
+    encode (mjd 57400i32) |> ignore
+
+///> rust
+:# a_year_is_not_an_offset fails "Unification" =
+    encode_with (year 57400i32) (year 1943i32) |> ignore
+
+:! !! signed_code = string
+
+:= signed_code_of (n : i32) : signed_code =
+    ? n > 0i32 ?> signed_code (base43_text n "") |: ? n = 0i32 ?> signed_code "0" |: signed_code ("-" ++# base43_text (0i32 - n) "")
+
+:= signed_text ((signed_code s) : signed_code) : string = s
+
+:! !! alphabet_variant = { name : string; symbols : string; source : string }
+
+:= distinct_prefix (symbols : string) : bool =
+    listm::init 43i32 (\ (i : i32) => i) |> listm::fold (\ (ok : bool) (i : i32) => ok && (sm'::index_of (sm'::substring i 1i32 symbols) symbols : i32) = i) true
+
+:= alphabet_variant_of (name : string) (symbols : string) (source : string) : option alphabet_variant =
+    ? (sm'::length symbols : i32) >= 43i32 && distinct_prefix symbols ?> Some (alphabet_variant { name = name; symbols = symbols; source = source }) |: None
+
+:= variant_label ((alphabet_variant a) : alphabet_variant) : string = a::name
+
+:= unused_symbols ((alphabet_variant a) : alphabet_variant) : string = sm'::substring 43i32 ((sm'::length a::symbols : i32) - 43i32) a::symbols
+
+:= written_in ((alphabet_variant a) : alphabet_variant) (c : code) : string = translated_from (alphabet ()) a::symbols (code_text c) 0i32 ""
+
+:= alphabet_variants () : list alphabet_variant =
+    [
+        alphabet_variant_of "canonical 0-9A-Za-g" (alphabet ()) "the manuscript's base-43 digits"
+        alphabet_variant_of "QR, manuscript order" (qr_alphabet ()) "the manuscript's QR-style symbols, which turn V1c into V1+"
+        alphabet_variant_of "QR, appendix order" "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ$%*+-./:" "the Technical Analysis appendix order, which turns V1c into V1* (the audit's point)"
+    ]
+    |> listm::fold (\ (acc : list alphabet_variant) (x : option alphabet_variant) => ?= x ?| | Some a => listm::append acc [ a ] | None => acc) []
+
+:= yyyymmdd_residue (d : date) : i32 =
+    := y, m, dd = date_parts d
+    (y * 10000i32 + m * 100i32 + dd) % 43i32
+
+///> rust
+:# the_audit_codes_that_hold =
+    := at = dyn (\ (y : i32) (m : i32) (d : i32) => mjd_number (mjd_of_date (on y m d)))
+    := coded = dyn (\ (n : i32) => code_or_empty (code_of_value n))
+    (at 2022i32 2i32 24i32, at 1943i32 5i32 1i32, at 2028i32 1i32 1i32, at 2029i32 2i32 2i32, at 2029i32 5i32 9i32, at 2026i32 6i32 1i32, at 2031i32 6i32 24i32, at 2029i32 11i32 29i32, at 1999i32 3i32 4i32)
+    |> _assert_eq (59634i32, 30845i32, 61771i32, 62169i32, 62265i32, 61192i32, 63041i32, 62469i32, 51241i32)
+    (coded 59634i32, coded 30845i32, coded 61771i32, coded 62169i32, coded 62265i32, coded 61192i32, coded 63041i32, coded 62469i32, coded 51241i32, coded 57400i32)
+    |> _assert_eq ("WAa", "GTE", "XHN", "XQY", "XT1", "X43", "Y43", "XXX", "RUS", "V1c")
+    := stalingrad = on 1943i32 2i32 2i32
+    := since = dyn (\ (y : i32) (m : i32) (d : i32) => days_between stalingrad (on y m d))
+    := pearl_to_911 = days_between (on 1941i32 12i32 7i32) (on 2001i32 9i32 11i32)
+    (days_number (since 2021i32 5i32 9i32), code_or_empty (code_of_days (since 2021i32 5i32 9i32)), code_or_empty (code_of_days (since 2007i32 2i32 10i32)), code_or_empty (code_of_days (since 2014i32 3i32 18i32)), days_number pearl_to_911, code_or_empty (code_of_days pearl_to_911))
+    |> _assert_eq (28586i32, "FJY", "CRZ", "E25", 21828i32, "BYR")
+    := of_year = dyn (\ (y : i32) => code_or_empty (encode (year y)))
+    (of_year 1703i32, of_year 1812i32, of_year 1917i32, of_year 1961i32, of_year 2014i32, of_year 2022i32)
+    |> _assert_eq ("VfL", "W11", "W3K", "W4L", "W5V", "W5d")
+
+///> rust
+:# the_audit_errors_are_corrected_and_the_stalingrad_zeros_land =
+    := stalingrad = on 1943i32 2i32 2i32
+    := at = dyn (\ (y : i32) (m : i32) (d : i32) => mjd_number (mjd_of_date (on y m d)))
+    (at 1945i32 5i32 9i32, code_or_empty (code_of_value (at 1945i32 5i32 9i32)), at 1986i32 4i32 26i32, code_or_empty (code_of_value (at 1986i32 4i32 26i32)))
+    |> _assert_eq (31584i32, "H3M", 46546i32, "P7K")
+    (code_or_empty (code_of_days (days_between stalingrad (on 2026i32 11i32 29i32))), code_or_empty (code_of_days (days_between stalingrad (on 2027i32 2i32 23i32))))
+    |> _assert_eq ("GO0", "GQ0")
+
+///> rust
+:# alphabet_variants_reproduce_v1c_v1_plus_and_v1_star =
+    ?= code_of_value 57400i32 ?|
+    | Some k =>
+        alphabet_variants () |> listm::map (\ (a : alphabet_variant) => written_in a k) |> _assert_eq [ "V1c"; "V1+"; "V1*" ]
+    | None => failwith "57400 encodes"
+    (alphabet_variant_of "short" "0123456789" "" |> optionm::map variant_label, alphabet_variant_of "repeat" "00123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdef" "" |> optionm::map variant_label)
+    |> _assert_eq (None, None)
+    alphabet_variants () |> listm::map unused_symbols |> _assert_eq [ ""; ""; ":" ]
+
+///> rust
+:# a_day_count_before_mjd_1_is_a_signed_code_and_dates_fold_to_zero_mod_43 =
+    (mjd_number (mjd_of_date (on 1789i32 4i32 30i32)), mjd_number (mjd_of_date (on 1787i32 9i32 17i32)))
+    |> _assert_eq (0i32 - 25402i32, 0i32 - 25993i32)
+    (signed_text (signed_code_of (0i32 - 25402i32)), signed_text (signed_code_of (0i32 - 25993i32)), signed_text (signed_code_of 0i32), signed_text (signed_code_of 59343i32))
+    |> _assert_eq ("-DVW", "-E2L", "0", "W43")
+    (yyyymmdd_residue (on 2026i32 12i32 13i32), yyyymmdd_residue (on 2027i32 1i32 14i32), yyyymmdd_residue (on 2026i32 12i32 12i32))
+    |> _assert_eq (0i32, 0i32, 42i32)
+
+///> rust
+:# a_signed_code_is_not_a_code fails "Unification" =
+    decode (signed_code_of 5i32) |> ignore

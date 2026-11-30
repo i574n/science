@@ -1,0 +1,105 @@
+///- --package .
+:# station_hourly_emit static =
+    :< testing
+
+:< sm'_operators
+
+:= year_path (dir : string) (city : string) (id : string) (y : i32) : string =
+    dir ++# "/" ++# city ++# "/GHCNh_" ++# id ++# "_" ++#? y ++# ".psv"
+
+:= paths_of (dir : string) (city : string) (id : string) : array string =
+    arraym::init (dyn 20i32) (\ k => year_path dir city id (2001i32 + k))
+
+:= has_records (dir : string) (city : string) (id : string) : bool =
+    paths_of dir city id |> arraym::fold (\ any p => any || file_system::read_text_or_empty p <> "") false
+
+:= candidate_for
+    (dir : string) (p : place::place) (s : station_select::station)
+    : option station_hourly::hourly_candidate
+    =
+    := city = place::place_name p
+    := id = station_select::station_id s
+    ? has_records dir city id ?>
+        Some (
+            station_hourly::candidate_of
+                (place::place_latitude p)
+                (place::place_longitude p)
+                (place::place_elevation p)
+                s
+                (station_hourly::counts_of_paths (paths_of dir city id))
+        )
+    |: None
+
+:= shares_json (c : station_hourly::hourly_candidate) : string =
+    := k = station_hourly::counts_of_candidate c
+    "\"station\":\""
+    ++# station_select::station_id (station_hourly::place_of c)
+    ++# "\",\"km\":"
+    ++#? station_hourly::km_of c
+    ++# ",\"elevation_diff_m\":"
+    ++#? station_hourly::elevation_diff_of c
+    ++# ",\"strict_share\":"
+    ++#? station_hourly::share (station_hourly::strict_of k)
+    ++# ",\"lenient_share\":"
+    ++#? station_hourly::share (station_hourly::lenient_of k)
+
+:= selection_json (s : station_hourly::hourly_selection) : string =
+    ?= s ?|
+    | station_hourly::Hourly x =>
+        "{\"result\":\"Selected\","
+        ++# shares_json (station_hourly::hourly_pick_of x)
+        ++# ",\"qualifying\":"
+        ++#? station_hourly::hourly_qualifying_of x
+        ++# "}"
+    | station_hourly::HourlyNotApplicable n => "{\"result\":\"NotApplicable\",\"candidates\":" ++#? n ++# "}"
+
+:= lenient_json (cands : array station_hourly::hourly_candidate) : string =
+    ?= station_hourly::lenient_pick cands ?|
+    | Some c => "{" ++# shares_json c ++# "}"
+    | None => "null"
+
+:= candidate_step (acc : string) (c : station_hourly::hourly_candidate) : string =
+    := piece = "{" ++# shares_json c ++# "}"
+    ? acc = "" ?> piece |: acc ++# "," ++# piece
+
+:= city_json (stations : array station_select::station) (dir : string) (p : place::place) : string =
+    := near : array station_select::station = stations |> arraym::filter (station_emit::near_place p)
+    := cands : array station_hourly::hourly_candidate = near |> am'::choose (candidate_for dir p)
+    "{\"city\":\""
+    ++# place::place_name p
+    ++# "\",\"city_elevation_m\":"
+    ++#? place::place_elevation p
+    ++# ",\"stations_within_50_km\":"
+    ++#? (am'::length near : i32)
+    ++# ",\"with_records\":"
+    ++#? (am'::length cands : i32)
+    ++# ",\"v4\":"
+    ++# selection_json (station_hourly::select_hourly cands)
+    ++# ",\"sensitivity_lenient_pick\":"
+    ++# lenient_json cands
+    ++# ",\"candidates\":["
+    ++# (cands |> arraym::fold candidate_step "")
+    ++# "]}"
+
+:= city_step (stations : array station_select::station) (dir : string) (acc : string) (p : place::place) : string =
+    := piece = city_json stations dir p
+    ? acc = "" ?> piece |: acc ++# "," ++# piece
+
+:= main () : i32 =
+    := stations : array station_select::station =
+        sm'::split "\n" (file_system::read_all_text (env::get_environment_variable "STATIONS"))
+        |> array
+        |> am'::choose station_select::station_of
+    := dir = env::get_environment_variable "PSV_DIR"
+    console::write_line (
+        "{\"scheme\":\"nht-ws-beyond-station-selection-hourly/4\",\"rule\":\"v4 hourly (NHT-WS-BEYOND): nearest GHCNh "
+        ++# "station within 50 km and 300 m with at least 90 pct of the 175320 hours 2001-2020 carrying a present "
+        ++# "temperature whose quality code has no character in the frozen failure set "
+        ++# "abcdefhiklmnoprstuvwxz2367UPIMR; ties to the nearer; lenient set (UPIMR counted) is sensitivity only\""
+        ++# ",\"stations_parsed\":"
+        ++#? (am'::length stations : i32)
+        ++# ",\"cities\":["
+        ++# (place::known_places () |> listm::fold (city_step stations dir) "")
+        ++# "]}"
+    )
+    0i32

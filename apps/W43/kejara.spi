@@ -1,0 +1,369 @@
+///- --package .
+:# kejara static =
+    :< testing
+
+:< sm'_operators
+
+:| centre = | FirstHalf | SecondHalf
+
+:| mediator =
+    | TypedConversion : string
+    | PublishedTable : string
+    | CertifiedBoth : string
+    | CrossCheckOnly : string
+    | YearlyExchange : string
+
+:| mediator_holder = | HeldByTheOtherHalf | HeldByNeither | NeitherButRunInTheCentre | HeldByTheCentre
+
+:| outsider_reading =
+    | PhysicalAnchor : string
+    | Recomputable : string
+    | HumanOnly
+
+:| bound =
+    | AtLeast : f64
+    | AtMost : f64
+    | VerdictIs : string
+
+:! !! measure = { quantity : string; value : f64; measured_by : string }
+
+:| condition = | Condition : string * bound
+
+:| reading =
+    | Number : string * f64
+    | Verdict : string * string
+
+:| flip_outcome =
+    | Flips
+    | Stays
+    | StillMissing : string
+
+:| parameter_evidence =
+    | MeasuredAt : measure
+    | Unmeasured : string
+
+:| centre_basis =
+    | DefaultOnly
+    | MeasuredBy : measure
+    | FlipsWhen : list condition
+
+:| data_state =
+    | Complete
+    | Missing : string
+
+:! !! half = { name : string; keeps : string }
+
+:! !! decision = { question : string; first : half; second : half; centre : centre; mediator : mediator; holder : mediator_holder; outsider : outsider_reading; basis : centre_basis; data : data_state; refused : list string }
+
+:= half_of (name : string) (keeps : string) : option half = ? name = "" || keeps = "" ?> None |: Some (half { name = name; keeps = keeps })
+
+:= half_name ((half h) : half) : string = h::name
+
+:= captured (h : mediator_holder) : bool =
+    ?= h ?|
+    | HeldByTheCentre => true
+    | _ => false
+
+:= decide (question : string) (first : option half) (second : option half) (c : centre) (m : mediator) (holder : mediator_holder) (o : outsider_reading) : option decision =
+    first
+    |> optionm::bind (\ (a : half) =>
+        second
+        |> optionm::bind (\ (b : half) =>
+            ? question = "" || half_name a = half_name b || captured holder ?> None |: Some (decision { question = question; first = a; second = b; centre = c; mediator = m; holder = holder; outsider = o; basis = DefaultOnly; data = Complete; refused = [] })))
+
+:= rebuild ((decision d) : decision) (basis : centre_basis) (data : data_state) (refused : list string) : decision =
+    decision { question = d::question; first = d::first; second = d::second; centre = d::centre; mediator = d::mediator; holder = d::holder; outsider = d::outsider; basis = basis; data = data; refused = refused }
+
+:= basis_of_decision ((decision d) : decision) : centre_basis = d::basis
+
+:= data_of_decision ((decision d) : decision) : data_state = d::data
+
+:= refused_of_decision ((decision d) : decision) : list string = d::refused
+
+:= measured_by (quantity : string) (value : f64) (who : string) (d : option decision) : option decision =
+    ? quantity = "" || who = "" ?> None |: d |> optionm::map (\ (x : decision) => rebuild x (MeasuredBy (measure { quantity = quantity; value = value; measured_by = who })) (data_of_decision x) (refused_of_decision x))
+
+:= condition_name (c : condition) : string =
+    ?= c ?|
+    | Condition (q, _) => q
+
+:= flips_when_all (cs : list condition) (d : option decision) : option decision =
+    ? listm::length cs = 0i32 || listm::length (cs |> listm'::filter (\ (c : condition) => condition_name c = "")) > 0i32 ?> None |: d |> optionm::map (\ (x : decision) => rebuild x (FlipsWhen cs) (data_of_decision x) (refused_of_decision x))
+
+:= flips_when (quantity : string) (b : bound) (d : option decision) : option decision = flips_when_all [ Condition (quantity, b) ] d
+
+:= missing_data (what : string) (d : option decision) : option decision =
+    ? what = "" ?> None |: d |> optionm::map (\ (x : decision) => rebuild x (basis_of_decision x) (Missing what) (refused_of_decision x))
+
+:= refusing (alternatives : list string) (d : option decision) : option decision =
+    d |> optionm::map (\ (x : decision) => rebuild x (basis_of_decision x) (data_of_decision x) alternatives)
+
+:= centre_name ((decision d) : decision) : string =
+    := c = d::centre
+    ?= c ?|
+    | FirstHalf => half_name d::first
+    | SecondHalf => half_name d::second
+
+:= edge_name ((decision d) : decision) : string =
+    := m = d::mediator
+    ?= m ?|
+    | TypedConversion t => "a typed conversion: " ++# t
+    | PublishedTable t => "a published table: " ++# t
+    | CertifiedBoth t => "a certified both: " ++# t
+    | CrossCheckOnly t => "a cross-check only: " ++# t
+    | YearlyExchange t => "a yearly exchange: " ++# t
+
+:= survives_outsider ((decision d) : decision) : bool =
+    := o = d::outsider
+    ?= o ?|
+    | PhysicalAnchor _ => true
+    | Recomputable _ => true
+    | HumanOnly => false
+
+:= is_physical ((decision d) : decision) : bool =
+    := o = d::outsider
+    ?= o ?|
+    | PhysicalAnchor _ => true
+    | _ => false
+
+:= run_in_the_centre ((decision d) : decision) : bool =
+    := h = d::holder
+    ?= h ?|
+    | NeitherButRunInTheCentre => true
+    | _ => false
+
+:= held_by_the_other_half ((decision d) : decision) : bool =
+    := h = d::holder
+    ?= h ?|
+    | HeldByTheOtherHalf => true
+    | _ => false
+
+:= is_settled (x : decision) : bool =
+    := s = data_of_decision x
+    ?= s ?|
+    | Complete => true
+    | Missing _ => false
+
+:= conditions_of (x : decision) : list condition =
+    := b = basis_of_decision x
+    ?= b ?|
+    | FlipsWhen cs => cs
+    | _ => []
+
+:= flip_quantity (x : decision) : string =
+    conditions_of x |> listm::map condition_name |> listm::fold (\ (acc : string) (n : string) => ? acc = "" ?> n |: acc ++# " and " ++# n) ""
+
+:= bound_value (c : condition) : f64 =
+    ?= c ?|
+    | Condition (_, AtLeast v) => v
+    | Condition (_, AtMost v) => v
+    | Condition (_, VerdictIs _) => 0.0
+
+:= flip_threshold (x : decision) : f64 =
+    conditions_of x |> listm::fold (\ (acc : f64) (c : condition) => bound_value c) 0.0
+
+:= reading_name (r : reading) : string =
+    ?= r ?|
+    | Number (q, _) => q
+    | Verdict (q, _) => q
+
+:= number_of (r : reading) : option f64 =
+    ?= r ?|
+    | Number (_, x) => Some x
+    | Verdict (_, _) => None
+
+:= verdict_of (r : reading) : option string =
+    ?= r ?|
+    | Number (_, _) => None
+    | Verdict (_, x) => Some x
+
+:= holds (b : bound) (r : reading) : bool =
+    ?= b ?|
+    | AtLeast v => number_of r |> optionm::map (\ (x : f64) => x >= v) |> optionm'::default_value false
+    | AtMost v => number_of r |> optionm::map (\ (x : f64) => x <= v) |> optionm'::default_value false
+    | VerdictIs w => verdict_of r |> optionm::map (\ (x : string) => x = w) |> optionm'::default_value false
+
+:= find_reading (q : string) (rs : list reading) : option reading =
+    rs |> listm::fold (\ (acc : option reading) (r : reading) => ? reading_name r = q ?> Some r |: acc) None
+
+:= judge (rs : list reading) (c : condition) : flip_outcome =
+    ?= c ?|
+    | Condition (q, b) =>
+        ?= find_reading q rs ?|
+        | None => StillMissing q
+        | Some r => ? holds b r ?> Flips |: Stays
+
+:= outcome_rank (o : flip_outcome) : i32 =
+    ?= o ?|
+    | StillMissing _ => 2i32
+    | Stays => 1i32
+    | Flips => 0i32
+
+:= evaluate (x : decision) (rs : list reading) : flip_outcome =
+    := cs = conditions_of x
+    ? listm::length cs = 0i32 ?> Stays |: cs |> listm::map (judge rs) |> listm::fold (\ (acc : flip_outcome) (o : flip_outcome) => ? outcome_rank o > outcome_rank acc ?> o |: acc) Flips
+
+:= outcome_text (o : flip_outcome) : string =
+    ?= o ?|
+    | Flips => "flips"
+    | Stays => "stays"
+    | StillMissing q => "missing: " ++# q
+
+:! !! parameter_choice = { name : string; value : f64; evidence : parameter_evidence; refused_values : list f64 }
+
+:= measure_of (quantity : string) (value : f64) (who : string) : option measure = ? quantity = "" || who = "" ?> None |: Some (measure { quantity = quantity; value = value; measured_by = who })
+
+:= choose_parameter (name : string) (value : f64) (e : parameter_evidence) (refused : list f64) : option parameter_choice =
+    ? name = "" ?> None |: Some (parameter_choice { name = name; value = value; evidence = e; refused_values = refused })
+
+:= parameter_is_measured ((parameter_choice p) : parameter_choice) : bool =
+    := e = p::evidence
+    ?= e ?|
+    | MeasuredAt _ => true
+    | Unmeasured _ => false
+
+:= seed_parameters () : list (option parameter_choice) =
+    [
+        choose_parameter "runaway re-entry threshold K" 64.0 (Unmeasured "a re-entry count distribution over the test suite") []
+        choose_parameter "zenith sun-model error bar, minutes" 20.0 (Unmeasured "a comparison with DE440 over 1900 to 2100") []
+        measure_of "MB per second" 80.0 "the ARCO fetch bench" |> optionm::bind (\ (m : measure) => choose_parameter "ARCO fetch requests in flight" 24.0 (MeasuredAt m) [ 8.0 ])
+    ]
+
+:= ef574_year_decision () : option decision =
+    decide "Where does the EF574 year start?" (half_of "fixed 5 February" "a canon people can visit and count by hand") (half_of "computed zenith" "the sun overhead Brasilia, true for any reader") FirstHalf (CertifiedBoth "one day, or both days when the error bar straddles") HeldByNeither (PhysicalAnchor "the zenith geometry at latitude -15.79 and hydrogen-line ticks")
+    |> refusing [ "1 January" ]
+
+:= leap_second_2035_decision () : option decision =
+    decide "What does civil time follow after 2035?" (half_of "atomic count" "a uniform second from caesium") (half_of "earth rotation" "the day the sun keeps") FirstHalf (PublishedTable "the UT1 minus UTC offset") HeldByTheOtherHalf (PhysicalAnchor "the caesium-133 hyperfine transition")
+
+:= ef574_day_count_decision () : option decision =
+    decide "What does EF574 count its days in?" (half_of "atomic count" "a uniform second from caesium") (half_of "earth rotation" "the day the sun keeps") SecondHalf (TypedConversion "typed time scales, atomic to solar") HeldByNeither (PhysicalAnchor "the local noon sun")
+
+:= jyotish_v2_decision () : option decision =
+    decide "Which sky scores a marriage?" (half_of "classical kootas" "the tradition's table") (half_of "balanced sky" "every graha pair at an equal share") FirstHalf (TypedConversion "0.6 z of the classical score plus 0.4 z of the balanced sky") HeldByNeither HumanOnly
+
+:= vought_decision () : option decision =
+    decide "Who keeps the supes in check?" (half_of "the supes" "power with no limit") (half_of "the public" "votes and opinion") FirstHalf (PublishedTable "the approval ratings the company publishes") HeldByTheCentre HumanOnly
+
+:= socionics_mapping_decision () : option decision =
+    decide "How does an MBTI type map to a socionics type?" (half_of "by functions" "the leading and creative functions, what to_socionics does") (half_of "by letters" "the four letters, which flips j and p for introverts") FirstHalf (TypedConversion "to_socionics over the first two functions of the stack") HeldByNeither HumanOnly
+    |> refusing [ "pick whichever mapping gives the nicer pair" ]
+
+:= seed_decisions () : list (option decision) = [ ef574_year_decision (); leap_second_2035_decision (); ef574_day_count_decision (); jyotish_v2_decision () ]
+
+:= lane_decisions () : list (option decision) =
+    [
+        decide "ERP-DUAL-DIALECT-POLICY: how does one SQL text run on two engines?" (half_of "a compat layer on both engines" "a typed helper namespace installed on both") (half_of "native names on the first engine" "the first engine's own names, a compat surface on the second") FirstHalf (CertifiedBoth "every statement runs on both engines and the rows must be equal") HeldByNeither (Recomputable "equal result rows on two databases")
+        |> missing_data "the tenancy fact: one shared namespace or one per tenant"
+        decide "TRANSFORMER-ROUNDING-ORDER-TYPED: which accumulation order is the default?" (half_of "stock sequential accumulator" "bit-exact with the reference") (half_of "reassociated partial sums" "vectorizable") SecondHalf (CertifiedBoth "one KLD gate against the same reference rows") HeldByNeither (Recomputable "tokens per second and KLD on public checkpoints")
+        |> measured_by "speedup on stories110M" 3.8 "TRANSFORMER-LOGIT-KLD-GATE slice 1"
+        decide "SP-GENERICS-BISECT: which compiler trunk does the ERP build on?" (half_of "live with the pinned trunk" "it builds the ERP today") (half_of "pin before the Generics.Collections growth" "the old unit size") FirstHalf (PublishedTable "the per-commit bisection table of unit bytes, load ms and cycle s") HeldByNeither (Recomputable "unit bytes and load milliseconds")
+        |> flips_when "load gain over the cost of keeping a fork" (AtLeast 1.0)
+        |> missing_data "a bisection point with the old size that still builds the ERP"
+        |> refusing [ "report upstream" ]
+        decide "RIG-SECOND-WINDOWS-BUILDER: which machine builds the deploy exe?" (half_of "home build node" "the builder in use") (half_of "peer big node" "the fallback when the first is down") FirstHalf (CertifiedBoth "both exes pass the same behaviour smoke before either installs") HeldByNeither (Recomputable "smoke commands with checkable outputs")
+        decide "AUTH-FOLD-DURABILITY-DECISION: when does a write get its receipt?" (half_of "persisted" "fsync before the receipt") (half_of "replicated" "ack before stable storage") FirstHalf (CertifiedBoth "the same kill -9 crash harness") HeldByNeither (Recomputable "an acked event lost when a single edge dies before the disk")
+        |> flips_when "edge replica count" (AtLeast 2.0)
+        decide "RIG-BIG-WIN-BUILDER-SDK: which rig exe does the fleet trust?" (half_of "reference build" "the installed exe") (half_of "big node build" "the same snapshot built with a user-folder SDK") FirstHalf (CertifiedBoth "four checks compared byte for byte on both exes") HeldByNeither (Recomputable "sha256 of both exes and same per check")
+        |> flips_when "proof verdict" (VerdictIs "SAME")
+        decide "RIG-UI-MOVE-CRATES: must the ui bundle be byte-identical across hosts?" (half_of "byte-identical bundles" "pinned crate metadata and remapped paths") (half_of "functionally identical bundles" "one hash set per build host") SecondHalf (PublishedTable "a per-file manifest keyed by the source fingerprint") HeldByNeither (Recomputable "a source fingerprint anyone can recompute")
+        |> refusing [ "trust whichever host built last" ]
+        decide "EARTH-FULL-DELTA: what happens to files locked every night?" (half_of "read through a shadow copy" "consistent bytes") (half_of "an explicit exclude list" "declared not backed up") SecondHalf (PublishedTable "the nightly manifest's skipped rows, read by the health check") HeldByNeither (Recomputable "a restore drill shows whether the paths come back")
+        decide "HRP-DIFF-ORACLE: which precedence rule does the near-cost table follow?" (half_of "the oracle's last row wins" "the reference") (half_of "the kernel's first row wins" "the side that conforms") FirstHalf (CertifiedBoth "golden cells pin both sides to the same costs") HeldByTheOtherHalf (Recomputable "byte-identical golden files")
+        decide "LIB-LISTM-JOINPOINT-HELPERS: how do helpers stop tripping join points?" (half_of "convert the helpers in place" "every consumer's codegen changes") (half_of "add join-point twins" "nobody changes until they switch") SecondHalf (CertifiedBoth "a regression watch with zero behaviour changes") HeldByNeither (Recomputable "residual hashes and native exit and stdout rows")
+        decide "GPU-RENTAL-READINESS: which headless GPU runner comes first?" (half_of "wgpu" "builds with cargo inside the gated toolchain") (half_of "Dawn" "a second WebGPU implementation") FirstHalf (CrossCheckOnly "the second runner checks the first on the same WGSL samples and never ships") HeldByNeither (Recomputable "byte-equal output buffers")
+        decide "FISCAL-ERP-DECODE-AUTHORITY: which bytes must a codec round trip reproduce?" (half_of "exact bytes" "the frame as received") (half_of "canonical bytes" "the document after Canonical XML") SecondHalf (PublishedTable "W3C Canonical XML 1.1") HeldByNeither (Recomputable "two canonical byte strings compared by anyone")
+        |> flips_when "document origin" (VerdictIs "written by our own encoder")
+        decide "CELLS-PIPELINE-ON-MODEL-M4: which pipeline runs Cells notebooks by default?" (half_of "the Elixir pipeline" "the default today") (half_of "the typed Spiral pipeline" "shadow mode only") FirstHalf (PublishedTable "per-notebook SAME or DIFF parity tables over the Cells corpus") NeitherButRunInTheCentre (Recomputable "a parity count anyone can recompute from the corpus")
+        |> flips_when_all [ Condition ("parity differ count", AtMost 0.0); Condition ("per-test cost in seconds", AtMost 0.2); Condition ("the typed pipeline fails loudly without its env", VerdictIs "yes") ]
+    ]
+
+:= count_built (f : decision -> bool) (ds : list (option decision)) : i32 =
+    ds |> listm::fold (\ (n : i32) (d : option decision) => ? d |> optionm::map f |> optionm'::default_value false ?> n + 1i32 |: n) 0i32
+
+:= centre_of (d : option decision) : string = d |> optionm::map centre_name |> optionm'::default_value ""
+
+:= outsider_of (d : option decision) : bool = d |> optionm::map survives_outsider |> optionm'::default_value false
+
+///> rust
+:# every_seed_decision_names_its_centre =
+    seed_decisions () |> listm::map centre_of
+    |> _assert_eq [ "fixed 5 February"; "atomic count"; "earth rotation"; "classical kootas" ]
+
+///> rust
+:# the_same_half_twice_or_no_question_is_no_decision =
+    := mk = dyn (\ (q : string) (a : string) (b : string) => decide q (half_of a "one side") (half_of b "the other side") FirstHalf (PublishedTable "a table") HeldByNeither HumanOnly |> centre_of)
+    (mk "a question" "x" "x", mk "" "x" "y", mk "a question" "x" "y")
+    |> _assert_eq ("", "", "x")
+
+///> rust
+:# the_outsider_reading_separates_physics_from_human_canon =
+    (seed_decisions () |> listm::map outsider_of, ef574_year_decision () |> optionm::map edge_name |> optionm'::default_value "")
+    |> _assert_eq ([ true; true; true; false ], "a certified both: one day, or both days when the error bar straddles")
+
+///> rust
+:# a_mediator_held_by_the_centre_is_no_exchange =
+    (vought_decision () |> centre_of, leap_second_2035_decision () |> centre_of)
+    |> _assert_eq ("", "atomic count")
+
+///> rust
+:# thirteen_lanes_decisions_fit_and_most_links_belong_to_neither_half =
+    := ds = lane_decisions ()
+    (count_built (\ (_ : decision) => true) ds, count_built held_by_the_other_half ds, count_built survives_outsider ds, count_built is_settled ds)
+    |> _assert_eq (13i32, 1i32, 13i32, 11i32)
+
+///> rust
+:# a_flipping_centre_names_its_quantity_and_threshold =
+    := ds = lane_decisions ()
+    := near = dyn (\ (x : f64) (y : f64) => (x - y) * (x - y) < 0.000001)
+    (ds |> listm::map (\ (d : option decision) => d |> optionm::map flip_quantity |> optionm'::default_value "") |> listm'::filter (\ (q : string) => q <> ""), ds |> listm::map (\ (d : option decision) => d |> optionm::map (\ (x : decision) => near (flip_threshold x) 2.0) |> optionm'::default_value false) |> listm'::filter (\ (b : bool) => b) |> listm::length)
+    |> _assert_eq ([ "load gain over the cost of keeping a fork"; "edge replica count"; "proof verdict"; "document origin"; "parity differ count and per-test cost in seconds and the typed pipeline fails loudly without its env" ], 1i32)
+
+///> rust
+:# a_centre_cannot_be_free_text fails "Unification" =
+    decide "a question" (half_of "a" "one side") (half_of "b" "the other side") "the first one" (PublishedTable "a table") HeldByNeither HumanOnly |> ignore
+
+///> rust
+:# a_mediator_cannot_be_free_text fails "Unification" =
+    decide "a question" (half_of "a" "one side") (half_of "b" "the other side") FirstHalf "some link" HeldByNeither HumanOnly |> ignore
+
+///> rust
+:# the_holder_of_the_mediator_must_be_named fails "Unification" =
+    decide "a question" (half_of "a" "one side") (half_of "b" "the other side") FirstHalf (PublishedTable "a table") HumanOnly |> ignore
+
+///> rust
+:# a_flip_threshold_cannot_be_free_text fails "Unification" =
+    decide "a question" (half_of "a" "one side") (half_of "b" "the other side") FirstHalf (PublishedTable "a table") HeldByNeither HumanOnly |> flips_when "replicas" "at least two" |> ignore
+
+///> rust
+:# lane_decisions_are_recomputable_while_the_calendar_is_physical =
+    (count_built is_physical (lane_decisions ()), count_built is_physical (seed_decisions ()), count_built run_in_the_centre (lane_decisions ()))
+    |> _assert_eq (0i32, 3i32, 1i32)
+
+///> rust
+:# evaluate_flips_only_when_every_bound_holds_and_names_what_is_missing =
+    := ds = lane_decisions ()
+    := auth = ds |> listm'::filter (\ (d : option decision) => centre_of d = "persisted") |> listm::map (\ (d : option decision) => d)
+    := cells = ds |> listm'::filter (\ (d : option decision) => centre_of d = "the Elixir pipeline")
+    := run = dyn (\ (dl : list (option decision)) (rs : list reading) => dl |> listm::map (\ (d : option decision) => d |> optionm::map (\ (x : decision) => outcome_text (evaluate x rs)) |> optionm'::default_value ""))
+    (run auth [ Number ("edge replica count", 1.0) ], run auth [ Number ("edge replica count", 2.0) ], run auth [], run cells [ Number ("parity differ count", 0.0); Number ("per-test cost in seconds", 1.6); Verdict ("the typed pipeline fails loudly without its env", "yes") ], run cells [ Number ("parity differ count", 0.0); Number ("per-test cost in seconds", 0.15); Verdict ("the typed pipeline fails loudly without its env", "yes") ], run cells [ Number ("parity differ count", 0.0) ])
+    |> _assert_eq ([ "stays" ], [ "flips" ], [ "missing: edge replica count" ], [ "stays" ], [ "flips" ], [ "missing: per-test cost in seconds" ])
+
+///> rust
+:# a_parameter_says_whether_a_measurement_backs_it =
+    seed_parameters () |> listm::map (\ (p : option parameter_choice) => p |> optionm::map parameter_is_measured |> optionm'::default_value false)
+    |> _assert_eq [ false; false; true ]
+
+///> rust
+:# a_parameter_evidence_cannot_be_free_text fails "Unification" =
+    choose_parameter "a threshold" 1.0 "measured once" [] |> ignore
+
+///> rust
+:# an_empty_flip_gate_is_no_gate =
+    decide "a question" (half_of "a" "one side") (half_of "b" "the other side") FirstHalf (PublishedTable "a table") HeldByNeither HumanOnly |> flips_when_all [] |> centre_of
+    |> _assert_eq ""
+
+///> rust
+:# the_mapping_choice_is_a_decision_with_its_refused_shortcut =
+    (socionics_mapping_decision () |> centre_of, socionics_mapping_decision () |> optionm::map refused_of_decision |> optionm'::default_value [], socionics_mapping_decision () |> outsider_of)
+    |> _assert_eq ("by functions", [ "pick whichever mapping gives the nicer pair" ], false)

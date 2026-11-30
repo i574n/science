@@ -1,0 +1,49 @@
+///- --package .
+:# birth_columns static =
+    :< testing
+
+:< sm'_operators
+:< global_school
+:< moon_span
+
+:! !! partner_birth = { zone : option zone_offset; instant : option f64 }
+
+:= unknown_birth () : partner_birth = partner_birth { zone = None; instant = None }
+
+:= birth_zone ((partner_birth p) : partner_birth) : option zone_offset = p::zone
+
+:= cell_number (cells : array string) (k : i32) : option f64 =
+    ? k < am'::length cells ?> (:= c = am'::index k cells in ? c = "" ?> None |: convert::try_convert c) |: None
+
+:= births_of (row : string) : partner_birth * partner_birth =
+    := cells : array string = sm'::split "\t" row |> array
+    := zone_at = dyn (\ (k : i32) => cell_number cells k |> optionm::bind zone_offset_of)
+    partner_birth { zone = zone_at 8i32; instant = cell_number cells 10i32 }, partner_birth { zone = zone_at 9i32; instant = cell_number cells 11i32 }
+
+:= precision_of (date : civil_date) ((partner_birth p) : partner_birth) : birth_precision =
+    ?= p::instant ?|
+    | Some jd => ExactInstant jd
+    | None => := w = window_of date p::zone in DayOnly (window_first w, window_last w)
+
+:= exact_flag (b : birth_precision) : i32 =
+    ?= b ?|
+    | ExactInstant _ => 1i32
+    | DayOnly _ => 0i32
+
+:= day_hours (date : civil_date) (b : birth_precision) : f64 * f64 =
+    ?= b ?|
+    | DayOnly (first, last) => (first - midnight_of date) * 24.0, (last - midnight_of date) * 24.0
+    | ExactInstant jd => (jd - midnight_of date) * 24.0, (jd - midnight_of date) * 24.0
+
+///> rust
+:# a_row_without_extra_columns_is_two_date_only_births_and_an_instant_column_wins =
+    := plain = births_of "Q1\tQ2\t1990-01-01\t1991-01-01\tF\tM\tdev\tnone"
+    := timed = births_of "Q1\tQ2\t1990-01-01\t1991-01-01\tF\tM\tdev\tnone\t-3\t\t\t2448000.5"
+    := kinds = dyn (\ (date : civil_date) (b : partner_birth * partner_birth) => := x, y = b in exact_flag (precision_of date x), exact_flag (precision_of date y))
+    civil_date_of 2447892.5 |> optionm::map (\ (date : civil_date) => kinds date plain, kinds date timed) |> _assert_eq (Some ((0i32, 0i32), (0i32, 1i32)))
+
+///> rust
+:# a_minus_three_civil_day_is_the_ut_day_shifted_by_three_hours =
+    := bride, _ = births_of "Q1\tQ2\t1990-01-01\t1991-01-01\tF\tM\tdev\tnone\t-3"
+    := near = dyn (\ (x : f64) (y : f64) => (x - y) * (x - y) < 0.000000000001)
+    civil_date_of 2447892.5 |> optionm::map (\ (date : civil_date) => := a, b = day_hours date (precision_of date (unknown_birth ())) in day_hours date (precision_of date bride), near a (0.0 - 14.0) && near b 36.0) |> _assert_eq (Some ((3.0, 27.0), true))

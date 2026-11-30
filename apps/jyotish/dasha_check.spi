@@ -1,0 +1,56 @@
+///- --package .
+:# dasha_check static =
+    :< testing
+
+:< sm'_operators
+:< jyotish
+:< panchang
+
+:! !! dasha_oracle_row = { longitude : sidereal_longitude; lord : i32; balance : f64 }
+
+:= field (f : array string) (i : i32) : string = ? i >= 0i32 && i < (am'::length f : i32) ?> am'::index i f |: ""
+
+:= int_of (text : string) : option i32 = sm'::trim text |> convert::try_convert
+
+:= float_of (text : string) : option f64 = sm'::trim text |> convert::try_convert
+
+:= dasha_row_of (line : string) : option dasha_oracle_row =
+    := f : array string = sm'::split " " (sm'::trim line) |> array
+    ? field f 0i32 = "D"
+    ?>
+        ?= float_of (field f 1i32) ?|
+        | Some d =>
+            ?= int_of (field f 2i32) ?|
+            | Some l =>
+                float_of (field f 3i32)
+                |> optionm::map (\ (b : f64) => dasha_oracle_row { longitude = sidereal_longitude d; lord = l; balance = b })
+            | None => None
+        | None => None
+    |: None
+
+:= pyjhora_index (l : dasha_lord) : i32 =
+    ?= l ?|
+    | KetuLord => 8i32
+    | VenusLord => 5i32
+    | SunLord => 0i32
+    | MoonLord => 1i32
+    | MarsLord => 2i32
+    | RahuLord => 7i32
+    | JupiterLord => 4i32
+    | SaturnLord => 6i32
+    | MercuryLord => 3i32
+
+:= dasha_tally (acc : i32 * i32 * f64) ((dasha_oracle_row r) : dasha_oracle_row) : i32 * i32 * f64 =
+    := lords, balances, worst = acc
+    := lord, years = birth_dasha r::longitude
+    := gap = abs (years - r::balance)
+    (lords + (? pyjhora_index lord <> r::lord ?> 1i32 |: 0i32), balances + (? gap > 0.000000001 ?> 1i32 |: 0i32), ? gap > worst ?> gap |: worst)
+
+:= main () : i32 =
+    := text = file_system::read_all_text (env::get_environment_variable "ORACLE")
+    := lines : array string = sm'::split "\n" text |> array
+    := rows : array dasha_oracle_row = lines |> am'::choose dasha_row_of
+    := lords, balances, worst = rows |> arraym::fold dasha_tally (0i32, 0i32, 0.0)
+    := n : i32 = am'::length rows
+    console::write_line ("DASHA-ORACLE rows=" ++#? n ++# " lord_mismatches=" ++#? lords ++# " balance_mismatches=" ++#? balances ++# " worst_balance_gap_years=" ++#? worst)
+    0i32

@@ -1,0 +1,125 @@
+///- --package .
+:# mbti_votes static =
+    :< testing
+
+:< sm'_operators
+:< mbti_core
+
+:| axis =
+    | Energy
+    | Perception
+    | Judgment
+    | Lifestyle
+
+:! !! axis_letter = string
+
+:! !! vote_share = f64
+
+:! !! certainty_cut = f64
+
+:! !! axis_share = { letter : axis_letter; share : vote_share }
+
+:! !! voted_type = { winner : mbti_type; votes : i32; axes : list axis_share }
+
+:! !! type_code = string
+
+:= all_axes () : list axis = [ Energy; Perception; Judgment; Lifestyle ]
+
+:= axis_position (a : axis) : i32 =
+    ?= a ?|
+    | Energy => 0i32
+    | Perception => 1i32
+    | Judgment => 2i32
+    | Lifestyle => 3i32
+
+:= axis_pair (a : axis) : axis_letter * axis_letter =
+    ?= a ?|
+    | Energy => axis_letter "E", axis_letter "I"
+    | Perception => axis_letter "S", axis_letter "N"
+    | Judgment => axis_letter "T", axis_letter "F"
+    | Lifestyle => axis_letter "J", axis_letter "P"
+
+:= letter_text ((axis_letter l) : axis_letter) : string = l
+
+:= certainty_cut_of (fraction : f64) : option certainty_cut = ? fraction > 0.5 && fraction <= 1.0 ?> Some (certainty_cut fraction) |: None
+
+:= vote_share_of (fraction : f64) : option vote_share = ? fraction >= 0.0 && fraction <= 1.0 ?> Some (vote_share fraction) |: None
+
+:= letter_of_axis (a : axis) (text : string) : option axis_letter =
+    := x, y = axis_pair a
+    ? text = letter_text x ?> Some x |: ? text = letter_text y ?> Some y |: None
+
+:= code_letter ((type_code c) : type_code) (a : axis) : string = sm'::substring (axis_position a) 1i32 c
+
+:= type_code_of (text : string) : option type_code =
+    := c = type_code text
+    := sound = sm'::length text = 4i32 && (all_axes () |> listm::fold (\ (ok : bool) (a : axis) => ok && (letter_of_axis a (code_letter c a) |> optionm::map (\ (_ : axis_letter) => !+) |> optionm'::default_value !-)) !+)
+    ? sound ?> Some c |: None
+
+:= type_of_code (c : type_code) : option mbti_type =
+    := energy = ? code_letter c Energy = "E" ?> Extraverted |: Introverted
+    := perceiving = ? code_letter c Perception = "S" ?> Sensing |: Intuition
+    := judging = ? code_letter c Judgment = "T" ?> Thinking |: Feeling
+    := life = ? code_letter c Lifestyle = "J" ?> Judging |: Perceiving
+    type_of energy perceiving judging life
+
+:= share_value ((vote_share s) : vote_share) : f64 = s
+
+:= axis_share_of (c : type_code) (a : axis) (letter : string) (fraction : f64) : option axis_share =
+    ? letter = code_letter c a
+    ?> letter_of_axis a letter |> optionm::bind (\ (l : axis_letter) => vote_share_of fraction |> optionm::map (\ (s : vote_share) => axis_share { letter = l; share = s }))
+    |: None
+
+:= voted_type_of (code : string) (votes : i32) (shares : list (string * f64)) : option voted_type =
+    ?= type_code_of code ?|
+    | Some c =>
+        := decoded, _ =
+            shares
+            |> listm::fold (\ (acc : option (list axis_share) * list axis) (s : string * f64) =>
+                := kept, rest = acc
+                := letter, fraction = s
+                ?= rest ?|
+                | a :: more => kept |> optionm::bind (\ (xs : list axis_share) => axis_share_of c a letter fraction |> optionm::map (\ (x : axis_share) => x :: xs)), more
+                | [] => None, []) (Some [], all_axes ())
+        ? votes > 0i32 && listm::length shares = 4i32
+        ?> decoded |> optionm::bind (\ (xs : list axis_share) => type_of_code c |> optionm::map (\ (w : mbti_type) => voted_type { winner = w; votes = votes; axes = listm::rev xs }))
+        |: None
+    | None => None
+
+:= axis_options ((certainty_cut cut) : certainty_cut) ((axis_share a) : axis_share) (ax : axis) : list axis_letter =
+    := x, y = axis_pair ax
+    ? share_value a::share >= cut ?> [ a::letter ] |: [ x; y ]
+
+:= candidate_types (cut : certainty_cut) ((voted_type v) : voted_type) : list mbti_type =
+    := options, _ =
+        v::axes
+        |> listm::fold (\ (acc : list (list axis_letter) * list axis) (s : axis_share) =>
+            := xs, rest = acc
+            ?= rest ?|
+            | a :: more => axis_options cut s a :: xs, more
+            | [] => xs, []) ([], all_axes ())
+    listm::rev options
+    |> listm::fold (\ (codes : list string) (letters : list axis_letter) => codes |> listm::map (\ (p : string) => letters |> listm::map (\ (l : axis_letter) => p ++# letter_text l)) |> listm::concat) [ "" ]
+    |> listm::fold (\ (acc : list mbti_type) (text : string) => ?= type_code_of text |> optionm::bind type_of_code ?| | Some t => t :: acc | None => acc) []
+    |> listm::rev
+
+///> rust
+:# a_sure_vote_on_every_axis_gives_one_candidate =
+    certainty_cut_of 0.6
+    |> optionm::bind (\ (cut : certainty_cut) => voted_type_of "ENTP" 120i32 [ "E", 0.8; "N", 0.9; "T", 0.7; "P", 0.65 ] |> optionm::map (\ (v : voted_type) => listm::length (candidate_types cut v)))
+    |> _assert_eq (Some 1i32)
+
+///> rust
+:# a_close_axis_keeps_both_letters_even_below_one_half =
+    certainty_cut_of 0.6
+    |> optionm::bind (\ (cut : certainty_cut) => voted_type_of "ENFJ" 40i32 [ "E", 0.97; "N", 0.96; "F", 0.49; "J", 0.61 ] |> optionm::map (\ (v : voted_type) => candidate_types cut v |> listm::map type_name))
+    |> _assert_eq (Some [ "ENTJ"; "ENFJ" ])
+
+///> rust
+:# malformed_rows_are_refused_at_the_edge =
+    := bad_code = voted_type_of "EXTP" 10i32 [ "E", 0.8; "N", 0.9; "T", 0.7; "P", 0.65 ]
+    := wrong_letter = voted_type_of "ENTP" 10i32 [ "I", 0.8; "N", 0.9; "T", 0.7; "P", 0.65 ]
+    := out_of_range = voted_type_of "ENTP" 10i32 [ "E", 1.4; "N", 0.9; "T", 0.7; "P", 0.65 ]
+    := no_votes = voted_type_of "ENTP" 0i32 [ "E", 0.8; "N", 0.9; "T", 0.7; "P", 0.65 ]
+    := count = dyn (\ (o : option voted_type) => ?= o ?| | Some _ => 1i32 | None => 0i32)
+    (count bad_code, count wrong_letter, count out_of_range, count no_votes, certainty_cut_of 0.5 |> optionm::map (\ (_ : certainty_cut) => 1i32)) |> _assert_eq (0i32, 0i32, 0i32, 0i32, None)

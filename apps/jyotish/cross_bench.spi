@@ -1,0 +1,126 @@
+///- --package .
+:# cross_bench static =
+    :< testing
+
+:< sm'_operators
+:< spk_daf
+:< spk_file
+:< global_school
+:< moon_span
+:< koota
+:< bench_pair
+:< couple_rows
+:< confirm_bench
+
+:! !! park_miller = i64
+
+:= park_miller_of (seed : i64) : option park_miller = ? seed > 0i64 && seed < 2147483647i64 ?> Some (park_miller seed) |: None
+
+:= next_state ((park_miller x) : park_miller) : park_miller = park_miller ((48271i64 * x) % 2147483647i64)
+
+:= state_value ((park_miller x) : park_miller) : i64 = x
+
+:= below (n : i32) (s : park_miller) : i32 = conv (state_value s % (conv n : i64))
+
+:! !! stratum = i32
+
+:= stratum_of (bride_year : i32) (groom_year : i32) : stratum = stratum ((bride_year / 10i32) * 1000i32 + groom_year / 10i32)
+
+:= stratum_key ((stratum s) : stratum) : i32 = s
+
+:! !! person = { date : civil_date; stratum : stratum }
+
+:= person_stratum ((person p) : person) : stratum = p::stratum
+
+:= person_date ((person p) : person) : civil_date = p::date
+
+:= pair_people (line : string) : option (person * person) =
+    couple_of line
+    |> optionm::bind (\ (c : couple) =>
+        ? not (is_confirmatory c)
+        ?> None
+        |:
+            roles_of c
+            |> optionm::map (\ (r : civil_date * civil_date) =>
+                := bride, groom = r
+                := s = stratum_of (year_of_jd (midnight_of bride)) (year_of_jd (midnight_of groom))
+                person { date = bride; stratum = s }, person { date = groom; stratum = s }))
+
+:= in_stratum (pairs : array (person * person)) (s : stratum) : array (person * person) =
+    pairs |> am'::choose (\ (p : person * person) => := b, _ = p in ? stratum_key (person_stratum b) = stratum_key s ?> Some p |: None)
+
+:= draw (pairs : array (person * person)) (state : park_miller) : (person * person) * park_miller =
+    := n : i32 = am'::length pairs
+    := s1 = next_state state
+    := s2 = next_state s1
+    := s3 = next_state s2
+    := anchor_bride, _ = am'::index (below n s1) pairs
+    := same = in_stratum pairs (person_stratum anchor_bride)
+    := m : i32 = am'::length same
+    := bride, _ = am'::index (below m s2) same
+    := _, groom = am'::index (below m s3) same
+    (bride, groom), s3
+
+:= cross_line (d : daf_bytes) (k : i32) (pair : person * person) : option string =
+    := bride, groom = pair
+    := day_of = dyn (\ (x : civil_date) => day_from_civil d x None)
+    day_of (person_date bride)
+    |> optionm::bind (\ (b : day_charts) =>
+        day_of (person_date groom)
+        |> optionm::bind (\ (g : day_charts) =>
+            scores_of b g
+            |> optionm::map (\ (p : pair_scores) =>
+                := gl = global_of p
+                := c = classical_of p
+                "X\t" ++#? k ++# "\t" ++#? stratum_key (person_stratum bride) ++# "\t" ++#? 0.5 * (interval_low c + interval_high c) ++# "\t" ++#? 0.5 * (score_low gl + score_high gl))))
+
+:~ ^ advance (state : park_miller) (k : i32) : park_miller = ? k <= 0i32 ?> state |: advance (next_state state) (k - 1i32)
+
+:= main () : i32 =
+    := limit : i32 = env::number_or "LIMIT" 100i32
+    := offset : i32 = env::number_or "OFFSET" 0i32
+    ?= park_miller_of 20261125i64 ?|
+    | Some seed =>
+        ?= env::try_get_environment_variable "SPIRAL_DE440S" |> optionm::bind ephemeris_at ?|
+        | Some d =>
+            := rows : array string = sm'::split "\n" (file_system::read_all_text (env::get_environment_variable "PREPARED")) |> array
+            := pairs : array (person * person) = rows |> am'::choose pair_people
+            := ks : array i32 = arraym::init (dyn limit) (\ (i : i32) => offset + i)
+            := start = advance seed (3i32 * offset)
+            := kept, _ =
+                ks
+                |> arraym::fold (\ (acc : list string * park_miller) (k : i32) =>
+                    := out, state = acc
+                    := pair, next = draw pairs state
+                    ?= cross_line d k pair ?|
+                    | Some line => line :: out, next
+                    | None => out, next) ([], start)
+            := lines : list string = listm::rev kept
+            := scored : i32 = listm::length lines
+            file_system::write_all_text (env::get_environment_variable "OUT") (lines |> listm::fold (\ (acc : string) (l : string) => ? acc = "" ?> l |: acc ++# "\n" ++# l) "")
+            console::write_line ("CROSS pairs=" ++#? (am'::length pairs : i32) ++# " drawn=" ++#? limit ++# " scored=" ++#? scored ++# " offset=" ++#? offset)
+            0i32
+        | None =>
+            console::write_line "SPIRAL_DE440S must name a readable de440s.bsp"
+            1i32
+    | None =>
+        console::write_line "the seed is a Park-Miller state"
+        1i32
+
+///> rust
+:# park_miller_from_one_reaches_the_published_ten_thousandth_state =
+    ?= park_miller_of 1i64 ?|
+    | Some s => advance s 10000i32 |> state_value |> _assert_eq 399268537i64
+    | None => failwith "one is a seed"
+
+///> rust
+:# a_stratum_is_the_bride_decade_by_the_groom_decade =
+    (stratum_of 1987i32 1984i32 |> stratum_key, stratum_of 1990i32 1999i32 |> stratum_key) |> _assert_eq (198198i32, 199199i32)
+
+///> rust
+:# zero_and_the_modulus_are_not_seeds =
+    (park_miller_of 0i64 |> optionm::map state_value, park_miller_of 2147483647i64 |> optionm::map state_value) |> _assert_eq (None, None)
+
+///> rust
+:# a_bare_integer_is_not_a_park_miller_state fails "(park_miller : *)" =
+    next_state 7i64 |> ignore

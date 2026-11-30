@@ -1,0 +1,60 @@
+///- --package .
+:# bench_rows static =
+    :< testing
+
+:< sm'_operators
+
+:! !! midpoints = { classical : f64; simplified : f64; global : f64; kootas : list f64 }
+
+:= field (f : array string) (i : i32) : string = ? i >= 0i32 && i < (am'::length f : i32) ?> am'::index i f |: ""
+
+:= float_of (text : string) : option f64 = sm'::trim text |> convert::try_convert
+
+:= mid (f : array string) (i : i32) : option f64 =
+    ?= float_of (field f i) ?|
+    | Some lo => float_of (field f (i + 1i32)) |> optionm::map (\ (hi : f64) => 0.5 * (lo + hi))
+    | None => None
+
+:= keep_mid (acc : list f64) (o : option f64) : list f64 =
+    ?= o ?|
+    | Some v => v :: acc
+    | None => acc
+
+:= koota_mids (f : array string) : list f64 =
+    := columns = [ 10i32; 12i32; 14i32; 16i32; 18i32; 20i32; 22i32; 24i32 ]
+    columns |> listm::map (mid f) |> listm::fold keep_mid [] |> listm::rev
+
+:= make_midpoints (c : f64) (s : f64) (k : list f64) (g : f64) : midpoints =
+    midpoints { classical = c; simplified = s; global = g; kootas = k }
+
+:~ ^ nth_mid (xs : list f64) (k : i32) : f64 =
+    ?= xs ?|
+    | x :: rest => ? k <= 0i32 ?> x |: nth_mid rest (k - 1i32)
+    | [] => 0.0
+
+:= koota_of (k : i32) ((midpoints m) : midpoints) : f64 = nth_mid m::kootas k
+
+:= midpoints_of (line : string) : option midpoints =
+    := f : array string = sm'::split "\t" line |> array
+    ?= mid f 4i32 ?|
+    | Some c =>
+        ?= mid f 6i32 ?|
+        | Some s => mid f 8i32 |> optionm::map (make_midpoints c s (koota_mids f))
+        | None => None
+    | None => None
+
+:= classical_of ((midpoints m) : midpoints) : f64 = m::classical
+
+:= simplified_of ((midpoints m) : midpoints) : f64 = m::simplified
+
+:= global_of ((midpoints m) : midpoints) : f64 = m::global
+
+///> rust
+:# a_bench_line_gives_interval_midpoints_and_a_short_line_gives_none =
+    := line = "Q1\tQ2\t0\t1\t10\t20\t4\t6\t-0.2\t0.4\t0\t1\t0\t2\t1\t3\t0\t4\t0\t5\t0\t6\t0\t7\t0\t8"
+    (midpoints_of line |> optionm::map (\ (m : midpoints) => (classical_of m, simplified_of m, global_of m, koota_of 7i32 m)), midpoints_of "Q1\tQ2\t0")
+    |> _assert_eq (Some (15.0, 5.0, 0.1, 4.0), None)
+
+///> rust
+:# a_bare_float_is_not_midpoints fails "(midpoints : *)" =
+    classical_of 1.0 |> ignore

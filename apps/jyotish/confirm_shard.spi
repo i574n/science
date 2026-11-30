@@ -1,0 +1,326 @@
+///- --package .
+:# confirm_shard static =
+    :< testing
+
+:< sm'_operators
+:< moon_span
+:< koota
+:< rank_stats
+:< cross_bench
+
+:! !! real_pair = { bride_year : i32; groom_year : i32; ending : string; classical : f64; global : f64; brides : place_set; grooms : place_set }
+
+:= cell_at (f : array string) (i : i32) : string = ? i >= 0i32 && i < (am'::length f : i32) ?> sm'::trim (am'::index i f) |: ""
+
+:= number_of (text : string) : option f64 = convert::try_convert text
+
+:= whole_of (text : string) : option i32 = convert::try_convert text
+
+:= midpoint_at (f : array string) (i : i32) : option f64 =
+    number_of (cell_at f i) |> optionm::bind (\ (lo : f64) => number_of (cell_at f (i + 1i32)) |> optionm::map (\ (hi : f64) => 0.5 * (lo + hi)))
+
+:= places_of_text (text : string) : option place_set =
+    sm'::split "," text |> array
+    |> arraym::fold (\ (acc : list f64) (part : string) =>
+        ?= whole_of (sm'::trim part) ?|
+        | Some p => ((conv p : f64) + 0.5) * 10.0 / 3.0 :: acc
+        | None => acc) []
+    |> place_set_of
+
+:= real_pair_of (line : string) : option real_pair =
+    := f : array string = sm'::split "\t" line |> array
+    ?= whole_of (cell_at f 2i32), whole_of (cell_at f 3i32), midpoint_at f 7i32, midpoint_at f 11i32 ?|
+    | Some by, Some gy, Some c, Some g =>
+        ?= places_of_text (cell_at f 13i32), places_of_text (cell_at f 14i32) ?|
+        | Some b, Some m => Some (real_pair { bride_year = by; groom_year = gy; ending = cell_at f 4i32; classical = c; global = g; brides = b; grooms = m })
+        | _ => None
+    | _ => None
+
+:= pair_classical ((real_pair p) : real_pair) : f64 = p::classical
+
+:= pair_global ((real_pair p) : real_pair) : f64 = p::global
+
+:= pair_ending ((real_pair p) : real_pair) : string = p::ending
+
+:= pair_brides ((real_pair p) : real_pair) : place_set = p::brides
+
+:= pair_grooms ((real_pair p) : real_pair) : place_set = p::grooms
+
+:= pair_years ((real_pair p) : real_pair) : i32 * i32 = p::bride_year, p::groom_year
+
+:= stratum_index (p : real_pair) : i32 =
+    := by, gy = pair_years p
+    (by / 10i32 - 185i32) * 26i32 + (gy / 10i32 - 185i32)
+
+:= classical_mid (b : place_set) (g : place_set) : f64 =
+    := i = school_interval Classical b g
+    0.5 * (interval_low i + interval_high i)
+
+:= index_of_key (k : f64) : i32 = conv (k - math::floor (k / 131072.0) * 131072.0)
+
+:= bride_order (pairs : array real_pair) : array i32 =
+    := n : i32 = am'::length pairs
+    := idx : array i32 = arraym::init (dyn n) (\ (i : i32) => i)
+    idx |> arraym::map (\ (i : i32) => (conv (stratum_index (am'::index i pairs)) : f64) * 131072.0 + (conv i : f64)) |> am'::sort |> arraym::map index_of_key
+
+:~ ^ nth_float (xs : list f64) (k : i32) : f64 =
+    ?= xs ?|
+    | x :: rest => ? k <= 0i32 ?> x |: nth_float rest (k - 1i32)
+    | [] => 0.0
+
+:= list_to_array (xs : list f64) : array f64 =
+    := n : i32 = listm::length xs
+    := filled, _ = xs |> listm::fold (\ (acc : list f64 * i32) (x : f64) => := out, k = acc in x :: out, k + 1i32) ([], 0i32)
+    := back : list f64 = listm::rev filled
+    arraym::init (dyn n) (\ (i : i32) => nth_float back i)
+
+:~ ^ power_mod (base : i64) (e : i64) (acc : i64) : i64 =
+    ? e <= 0i64
+    ?> acc
+    |:
+        := next_acc = ? e % 2i64 = 1i64 ?> (acc * base) % 2147483647i64 |: acc
+        power_mod ((base * base) % 2147483647i64) (e / 2i64) next_acc
+
+:= jump (s : park_miller) (k : i32) : i64 = (power_mod 48271i64 (conv k) 1i64 * state_value s) % 2147483647i64
+
+:= shuffle_mean (pairs : array real_pair) (brides : array i32) (state : park_miller) : f64 * park_miller =
+    := n : i32 = am'::length pairs
+    := idx : array i32 = arraym::init (dyn n) (\ (i : i32) => i)
+    := keys : array f64 =
+        arraym::init (dyn n) (\ (i : i32) =>
+            := r : f64 = conv (jump state (i + 1i32) / 64i64)
+            (conv (stratum_index (am'::index i pairs)) : f64) * 4398046511104.0 + r * 131072.0 + (conv i : f64))
+    := grooms : array i32 = keys |> am'::sort |> arraym::map index_of_key
+    := total =
+        idx |> arraym::fold (\ (acc : f64) (k : i32) => acc + classical_mid (pair_brides (am'::index (am'::index k brides) pairs)) (pair_grooms (am'::index (am'::index k grooms) pairs))) 0.0
+    := last = park_miller_of (jump state n) |> optionm'::default_value state
+    total / (conv n : f64), last
+
+:= variance (xs : array f64) : f64 =
+    := m = mean xs
+    := n : f64 = conv (am'::length xs : i32)
+    (xs |> arraym::fold (\ (acc : f64) (x : f64) => acc + (x - m) * (x - m)) 0.0) / (n - 1.0)
+
+:= bride_gap (b : f64) (k : f64) (low_sum : f64) (total : f64) (n : f64) : f64 = (b * k - low_sum) + ((total - low_sum) - b * (n - k))
+
+:~ ^ gap_walk (brides : list f64) (grooms : list f64) (k : f64) (low_sum : f64) (total : f64) (n : f64) (acc : f64) : f64 =
+    ?= brides ?|
+    | b :: bs =>
+        ?= grooms ?|
+        | g :: gs => ? g <= b ?> gap_walk brides gs (k + 1.0) (low_sum + g) total n acc |: gap_walk bs grooms k low_sum total n (acc + bride_gap b k low_sum total n)
+        | [] => gap_walk bs grooms k low_sum total n (acc + bride_gap b k low_sum total n)
+    | [] => acc
+
+:= shuffle_gap_mean (pairs : array real_pair) : f64 =
+    := n : f64 = conv (am'::length pairs : i32)
+    := brides = pairs |> arraym::map (\ (p : real_pair) => := by, _ = pair_years p in conv by : f64) |> am'::sort |> list_of
+    := grooms = pairs |> arraym::map (\ (p : real_pair) => := _, gy = pair_years p in conv gy : f64) |> am'::sort |> list_of
+    := total = grooms |> listm::fold (+) 0.0
+    gap_walk brides grooms 0.0 0.0 total n 0.0 / (n * n)
+
+:= real_gap_mean (pairs : array real_pair) : f64 =
+    mean (pairs |> arraym::map (\ (p : real_pair) => := by, gy = pair_years p in := d : f64 = conv (by - gy) in ? d < 0.0 ?> 0.0 - d |: d))
+
+:! !! cross_draw = { stratum : i32; classical : f64; global : f64 }
+
+:= cross_draw_of (line : string) : option cross_draw =
+    := f : array string = sm'::split "\t" line |> array
+    ? cell_at f 0i32 <> "X"
+    ?> None
+    |:
+        ?= whole_of (cell_at f 2i32), number_of (cell_at f 3i32), number_of (cell_at f 4i32) ?|
+        | Some s, Some c, Some g => Some (cross_draw { stratum = s; classical = c; global = g })
+        | _ => None
+
+:= draw_stratum ((cross_draw d) : cross_draw) : i32 = d::stratum
+
+:= draw_classical ((cross_draw d) : cross_draw) : f64 = d::classical
+
+:= draw_global ((cross_draw d) : cross_draw) : f64 = d::global
+
+:= pooled_within (draws : array cross_draw) (value : cross_draw -> f64) : f64 =
+    := keys : array f64 = draws |> arraym::map (\ (d : cross_draw) => (conv (draw_stratum d) : f64) * 1000000.0 + value d + 1000.0) |> am'::sort
+    := n : i32 = am'::length keys
+    := idx : array i32 = arraym::init (dyn n) (\ (i : i32) => i)
+    := ss, dof, run_sum, run_sq, run_n, prev =
+        idx
+        |> arraym::fold (\ (acc : f64 * f64 * f64 * f64 * f64 * f64) (i : i32) =>
+            := a, b, s, q, c, p = acc
+            := k = am'::index i keys
+            := st = math::floor (k / 1000000.0)
+            := v = k - st * 1000000.0 - 1000.0
+            ? c > 0.0 && st <> p
+            ?>
+                := closed = ? c >= 2.0 ?> q - s * s / c |: 0.0
+                := more = ? c >= 2.0 ?> c - 1.0 |: 0.0
+                a + closed, b + more, v, v * v, 1.0, st
+            |: a, b, s + v, q + v * v, c + 1.0, st) (0.0, 0.0, 0.0, 0.0, 0.0, 0.0 - 1.0)
+    := last = ? run_n >= 2.0 ?> run_sq - run_sum * run_sum / run_n |: 0.0
+    := last_dof = ? run_n >= 2.0 ?> run_n - 1.0 |: 0.0
+    (ss + last) / (dof + last_dof)
+
+:= z_bonferroni () : f64 = 2.935199
+
+:= z_99 () : f64 = 2.5758293
+
+:= verdict (z : f64) (d_low : f64) (d_high : f64) : string =
+    ? abs z > z_bonferroni () ?> "REJECT_NULL" |: (? d_low > 0.0 - 0.05 && d_high < 0.05 ?> "NO_EFFECT" |: "INCONCLUSIVE")
+
+:= test_line (name : string) (observed : f64) (null_mean : f64) (null_sd : f64) (pair_sd : f64) : string =
+    := z = (observed - null_mean) / null_sd
+    := d = (observed - null_mean) / pair_sd
+    := half = z_99 () * null_sd / pair_sd
+    := d_low = d - half
+    := d_high = d + half
+    := stats = " null_mean=" ++#? null_mean ++# " null_sd=" ++#? null_sd ++# " z=" ++#? z ++# " d=" ++#? d
+    name ++# " real_mean=" ++#? observed ++# stats ++# " d_low=" ++#? d_low ++# " d_high=" ++#? d_high ++# " verdict=" ++# verdict z d_low d_high
+
+:= group_line (name : string) (a : array f64) (b : array f64) : string =
+    := na : f64 = conv (am'::length a : i32)
+    := nb : f64 = conv (am'::length b : i32)
+    ? na < 2.0 || nb < 2.0
+    ?> name ++# " too_few divorce=" ++#? na ++# " death=" ++#? nb
+    |:
+        := diff = mean a - mean b
+        := va = variance a
+        := vb = variance b
+        := se = sqrt (va / na + vb / nb)
+        := pooled = sqrt (((na - 1.0) * va + (nb - 1.0) * vb) / (na + nb - 2.0))
+        := z = diff / se
+        := d = diff / pooled
+        := half = z_99 () * se / pooled
+        := d_low = d - half
+        := d_high = d + half
+        := counts = " divorce=" ++#? na ++# " death=" ++#? nb ++# " diff=" ++#? diff
+        name ++# counts ++# " z=" ++#? z ++# " d=" ++#? d ++# " d_low=" ++#? d_low ++# " d_high=" ++#? d_high ++# " verdict=" ++# verdict z d_low d_high
+
+:~ ^ shuffles (pairs : array real_pair) (brides : array i32) (state : park_miller) (k : i32) (acc : list f64) : list f64 =
+    ? k <= 0i32
+    ?> acc
+    |:
+        := m, next = shuffle_mean pairs brides state
+        shuffles pairs brides next (k - 1i32) (m :: acc)
+
+:= approx_sd (pairs : array real_pair) (within : f64) : f64 =
+    := n : f64 = conv (am'::length pairs : i32)
+    sqrt (within / n)
+
+:= frozen_main (pairs : array real_pair) (draws : array cross_draw) (n : i32) (merged : option (array f64)) : i32 =
+    console::write_line ("CONFIRM-TEST pairs=" ++#? n ++# " cross=" ++#? (am'::length draws : i32))
+    := real_gap = real_gap_mean pairs
+    := shuffled_gap = shuffle_gap_mean pairs
+    := control = shuffled_gap - real_gap >= 5.0
+    := control_text = ? control ?> "pass" |: "FAIL"
+    console::write_line ("POSITIVE_CONTROL real_mean_gap=" ++#? real_gap ++# " unstratified_shuffle_mean_gap=" ++#? shuffled_gap ++# " " ++# control_text)
+    ? not control || n < 3i32 || (am'::length draws : i32) < 3i32
+    ?>
+        console::write_line "VOID the positive control failed or the inputs are empty: no hypothesis is read"
+        2i32
+    |:
+        ?= park_miller_of 20261125i64 ?|
+        | Some seed =>
+            := brides = bride_order pairs
+            := means : array f64 =
+                ?= merged ?|
+                | Some ms => ms
+                | None => shuffles pairs brides seed 1000i32 [] |> list_to_array
+            := exact_mean = mean means
+            := exact_sd = sqrt (variance means)
+            := sorted = means |> am'::sort
+            console::write_line ("NULL_CLASSICAL_EXACT shuffles=1000 mean=" ++#? exact_mean ++# " sd=" ++#? exact_sd ++# " q005=" ++#? am'::index 4i32 sorted ++# " q995=" ++#? am'::index 994i32 sorted)
+            := cross_c = draws |> arraym::map draw_classical
+            := cross_g = draws |> arraym::map draw_global
+            := approx_c_mean = mean cross_c
+            := approx_c_sd = approx_sd pairs (pooled_within draws draw_classical)
+            := mean_ok = abs (approx_c_mean - exact_mean) <= 0.05 * exact_sd
+            := sd_ok = abs (approx_c_sd - exact_sd) <= 0.1 * exact_sd
+            := valid = mean_ok && sd_ok
+            := valid_text = ? valid ?> "pass" |: "fail"
+            console::write_line ("NULL_CLASSICAL_APPROX mean=" ++#? approx_c_mean ++# " sd=" ++#? approx_c_sd ++# " validation=" ++# valid_text)
+            := approx_g_mean = mean cross_g
+            := approx_g_sd = approx_sd pairs (pooled_within draws draw_global)
+            console::write_line ("NULL_GLOBAL_APPROX mean=" ++#? approx_g_mean ++# " sd=" ++#? approx_g_sd)
+            := real_c = mean (pairs |> arraym::map pair_classical)
+            := real_g = mean (pairs |> arraym::map pair_global)
+            console::write_line (test_line "H1 classical" real_c exact_mean exact_sd (sqrt (variance cross_c)))
+            := h2 = test_line "H2 global" real_g approx_g_mean approx_g_sd (sqrt (variance cross_g))
+            console::write_line (? valid ?> h2 |: h2 ++# " APPROXIMATE_ONLY_NOT_TESTED")
+            := divorced = pairs |> am'::choose (\ (p : real_pair) => ? pair_ending p = "divorce" ?> Some p |: None)
+            := died = pairs |> am'::choose (\ (p : real_pair) => ? pair_ending p = "death" ?> Some p |: None)
+            console::write_line (group_line "H3 classical" (divorced |> arraym::map pair_classical) (died |> arraym::map pair_classical))
+            console::write_line (group_line "H3 global" (divorced |> arraym::map pair_global) (died |> arraym::map pair_global))
+            0i32
+        | None =>
+            console::write_line "the seed is a Park-Miller state"
+            1i32
+
+:= print_mean (j : i32) (m : f64) : i32 =
+    console::write_line ("MEAN\t" ++#? j ++# "\t" ++#? m)
+    j + 1i32
+
+:= shard_main (pairs : array real_pair) (n : i32) : i32 =
+    := from = whole_of (env::get_environment_variable "SHUFFLE_FROM") |> optionm'::default_value 0i32
+    := count = whole_of (env::get_environment_variable "SHUFFLE_COUNT") |> optionm'::default_value 0i32
+    ?= park_miller_of 20261125i64 |> optionm::bind (\ (seed : park_miller) => park_miller_of (jump seed (from * n))) ?|
+    | Some start =>
+        console::write_line ("SHARD from=" ++#? from ++# " count=" ++#? count ++# " pairs=" ++#? n)
+        shuffles pairs (bride_order pairs) start count [] |> listm::rev |> listm::fold print_mean from |> ignore
+        0i32
+    | None =>
+        console::write_line "the seed is a Park-Miller state"
+        1i32
+
+:= merge_void (found : i32) : i32 =
+    console::write_line ("VOID the merged null holds " ++#? found ++# " means, not 1000: no hypothesis is read")
+    3i32
+
+:= merge_main (pairs : array real_pair) (draws : array cross_draw) (n : i32) (ms : array f64) : i32 =
+    ? (am'::length ms : i32) = 1000i32 ?> frozen_main pairs draws n (Some ms) |: merge_void (am'::length ms : i32)
+
+:= main () : i32 =
+    := read = dyn (\ (name : string) => sm'::split "\n" (file_system::read_all_text (env::get_environment_variable name)) |> array)
+    := pairs : array real_pair = read "CONF" |> am'::choose real_pair_of
+    := draws : array cross_draw = read "CROSS" |> am'::choose cross_draw_of
+    := n : i32 = am'::length pairs
+    := mode = env::get_environment_variable "SHARD_MODE"
+    ? mode = "shard" ?> shard_main pairs n |? mode = "merge" ?> merge_main pairs draws n (read "MEANS" |> am'::choose number_of) |: frozen_main pairs draws n None
+
+///> rust
+:# a_confirm_line_reads_years_ending_both_midpoints_and_both_pada_sets =
+    := line = "Q1\tQ2\t1950\t1948\tdivorce\t1\t3\t10\t20\t4\t6\t-0.2\t0.4\t3,4\t50"
+    real_pair_of line |> optionm::map (\ (p : real_pair) => pair_years p, pair_ending p, pair_classical p, pair_global p, listm::length (places_in (pair_brides p)))
+    |> _assert_eq (Some ((1950i32, 1948i32), "divorce", 15.0, 0.1, 2i32))
+
+///> rust
+:# a_pada_rebuilt_from_its_midpoint_longitude_is_the_same_pada =
+    places_of_text "0,53,107" |> optionm::map (\ (s : place_set) => places_in s |> listm::map pada_in |> listm::fold (\ (acc : i32) (p : i32) => acc + p) 0i32) |> _assert_eq (Some 160i32)
+
+///> rust
+:# the_unstratified_shuffle_gap_is_the_mean_over_every_bride_groom_pair =
+    := line = dyn (\ (by : i32) (gy : i32) => "Q1\tQ2\t" ++#? by ++# "\t" ++#? gy ++# "\tnone\t0\t0\t0\t0\t0\t0\t0\t0\t1\t1")
+    := pairs : array real_pair = ;[ line 1900i32 1900i32; line 1910i32 1920i32 ] |> am'::choose real_pair_of
+    (real_gap_mean pairs, shuffle_gap_mean pairs) |> _assert_eq (5.0, 10.0)
+
+///> rust
+:# verdicts_reject_on_a_large_z_and_call_no_effect_inside_five_hundredths =
+    (verdict 3.0 0.1 0.2, verdict 1.0 (0.0 - 0.01) 0.02, verdict 1.0 (0.0 - 0.1) 0.2) |> _assert_eq ("REJECT_NULL", "NO_EFFECT", "INCONCLUSIVE")
+
+///> rust
+:# a_shuffle_keeps_every_groom_once_so_a_constant_score_is_unchanged =
+    := line = dyn (\ (by : i32) => "Q1\tQ2\t" ++#? by ++# "\t1900\tnone\t0\t0\t0\t0\t0\t0\t0\t0\t1\t1")
+    := pairs : array real_pair = ;[ line 1900i32; line 1901i32; line 1902i32; line 1950i32 ] |> am'::choose real_pair_of
+    ?= park_miller_of 7i64 ?|
+    | Some s =>
+        := m, _ = shuffle_mean pairs (bride_order pairs) s
+        m |> _assert_eq (classical_mid (pair_brides (am'::index 0i32 pairs)) (pair_grooms (am'::index 0i32 pairs)))
+    | None => failwith "seven is a seed"
+
+///> rust
+:# a_bare_record_is_not_a_real_pair fails "(real_pair : *)" =
+    pair_classical 1.0 |> ignore
+
+///> rust
+:# a_jump_ahead_lands_on_the_same_state_as_stepping =
+    ?= park_miller_of 1i64 ?|
+    | Some s => (jump s 10000i32, jump s 1i32) |> _assert_eq (399268537i64, 48271i64)
+    | None => failwith "one is a seed"

@@ -1,0 +1,139 @@
+///- --package .
+:# strain static =
+    :< testing
+
+:< sm'_operators
+
+:! !! strain_id = string
+
+:| strain_type =
+    | Indica
+    | Sativa
+    | Hybrid
+    | RuderalisAutoflower
+
+:| provenance =
+    | Measured
+    | AuthorClassified
+    | VendorClaimed
+    | Inferred
+
+:| flowering_class =
+    | EarlyFlowering
+    | MediumFlowering
+    | LateFlowering
+
+:| flowering =
+    | FloweringDays : f64
+    | FloweringClass : flowering_class
+
+:! !! kind_trait = { kind : strain_type; source : provenance; dataset : string }
+
+:! !! flowering_trait = { flowering : flowering; source : provenance; dataset : string }
+
+:! !! height_trait = { centimetres : f64; source : provenance; dataset : string }
+
+:! !! strain = { id : strain_id; kind : option kind_trait; flowering : option flowering_trait; height : option height_trait }
+
+:= keep_alnum (acc : string) (c : string) : string =
+    := lower = sm'::to_lower c
+    ? lower <> "" && sm'::index_of lower "abcdefghijklmnopqrstuvwxyz0123456789" >= 0i32 ?> acc ++# lower |: acc
+
+:= strain_key (name : string) : option strain_id =
+    := n : i32 = sm'::length name
+    := chars : array string = arraym::init (dyn n) (\ (k : i32) => sm'::substring k 1i32 name)
+    := key = chars |> arraym::fold keep_alnum ""
+    ? key = "" ?> None |: Some (strain_id key)
+
+:= id_text ((strain_id s) : strain_id) : string = s
+
+:= provenance_rank (p : provenance) : i32 =
+    ?= p ?|
+    | Measured => 3i32
+    | AuthorClassified => 2i32
+    | VendorClaimed => 1i32
+    | Inferred => 0i32
+
+:= class_rank (c : flowering_class) : i32 =
+    ?= c ?|
+    | EarlyFlowering => 0i32
+    | MediumFlowering => 1i32
+    | LateFlowering => 2i32
+
+:= kind_source ((kind_trait k) : kind_trait) : provenance = k::source
+
+:= flowering_source ((flowering_trait f) : flowering_trait) : provenance = f::source
+
+:= flowering_of ((flowering_trait f) : flowering_trait) : flowering = f::flowering
+
+:= height_source ((height_trait h) : height_trait) : provenance = h::source
+
+:= stronger_kind (a : option kind_trait) (b : option kind_trait) : option kind_trait =
+    ?= a ?|
+    | Some x =>
+        ?= b ?|
+        | Some y => ? provenance_rank (kind_source y) > provenance_rank (kind_source x) ?> b |: a
+        | None => a
+    | None => b
+
+:= stronger_flowering (a : option flowering_trait) (b : option flowering_trait) : option flowering_trait =
+    ?= a ?|
+    | Some x =>
+        ?= b ?|
+        | Some y => ? provenance_rank (flowering_source y) > provenance_rank (flowering_source x) ?> b |: a
+        | None => a
+    | None => b
+
+:= stronger_height (a : option height_trait) (b : option height_trait) : option height_trait =
+    ?= a ?|
+    | Some x =>
+        ?= b ?|
+        | Some y => ? provenance_rank (height_source y) > provenance_rank (height_source x) ?> b |: a
+        | None => a
+    | None => b
+
+:= merge_strains ((strain a) : strain) ((strain b) : strain) : option strain =
+    ? id_text a::id = id_text b::id
+    ?> Some (strain { id = a::id; kind = stronger_kind a::kind b::kind; flowering = stronger_flowering a::flowering b::flowering; height = stronger_height a::height b::height })
+    |: None
+
+:= strain_flowering ((strain s) : strain) : option flowering = s::flowering |> optionm::map flowering_of
+
+:= flowering_text (f : option flowering) : string =
+    ?= f ?|
+    | Some (FloweringDays d) => "days " ++#? d
+    | Some (FloweringClass c) => "class " ++#? class_rank c
+    | None => "none"
+
+:= days_or_minus_one (f : flowering) : f64 =
+    ?= f ?|
+    | FloweringDays d => d
+    | FloweringClass _ => 0.0 - 1.0
+
+:= named (name : string) (flower : option flowering_trait) : option strain =
+    strain_key name |> optionm::map (\ (id : strain_id) => strain { id = id; kind = None; flowering = flower; height = None })
+
+///> rust
+:# a_strain_name_keys_to_lowercase_letters_and_digits_and_an_empty_name_is_refused =
+    (strain_key "Blue Dream #1" |> optionm::map id_text, strain_key "blue-dream 1" |> optionm::map id_text, strain_key " #! " |> optionm::map id_text)
+    |> _assert_eq (Some "bluedream1", Some "bluedream1", None)
+
+///> rust
+:# merging_keeps_the_measured_flowering_over_a_vendor_claim_and_refuses_different_strains =
+    := claimed = Some (flowering_trait { flowering = FloweringDays 63.0; source = VendorClaimed; dataset = "vendor" })
+    := measured = Some (flowering_trait { flowering = FloweringDays 58.0; source = Measured; dataset = "trial" })
+    := a = named "Blue Dream" claimed
+    := b = named "blue-dream" measured
+    := c = named "Other" measured
+    := same = a |> optionm::bind (\ (x : strain) => b |> optionm::bind (merge_strains x)) |> optionm::bind strain_flowering
+    := other = a |> optionm::bind (\ (x : strain) => c |> optionm::bind (merge_strains x)) |> optionm::map (\ (_ : strain) => 1i32)
+    (same |> optionm::map days_or_minus_one, other) |> _assert_eq (Some 58.0, None)
+
+///> rust
+:# flowering_classes_are_ordinal_early_medium_late_and_stay_apart_from_days =
+    ([ EarlyFlowering; MediumFlowering; LateFlowering ] |> listm::map class_rank, flowering_text (Some (FloweringClass LateFlowering)))
+    |> _assert_eq ([ 0i32; 1i32; 2i32 ], "class 2")
+
+///> rust
+:# a_bare_string_is_not_a_strain_id fails "(strain_id : *)" =
+    id_text "bluedream" |> ignore

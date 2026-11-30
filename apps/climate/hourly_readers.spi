@@ -1,0 +1,156 @@
+///- --package .
+:# hourly_readers static =
+    :< testing
+
+:< sm'_operators
+
+:= int_of (text : string) : option i32 = sm'::trim text |> convert::try_convert
+
+:= float_of (text : string) : option f64 = sm'::trim text |> convert::try_convert
+
+:= field (f : array string) (i : i32) : string = ? i >= 0i32 && i < (am'::length f : i32) ?> am'::index i f |: ""
+
+:= iso_hour (stamp : string) : option i32 =
+    ? (sm'::length stamp : i32) < 13i32
+    ?> None
+    |:
+        ?=
+            int_of (sm'::substring 0i32 4i32 stamp),
+            int_of (sm'::substring 5i32 2i32 stamp),
+            int_of (sm'::substring 8i32 2i32 stamp),
+            int_of (sm'::substring 11i32 2i32 stamp)
+        ?|
+        | Some y, Some m, Some d, Some h => Some (station_hourly::hour_index y m d h)
+        | _ => None
+
+:= csv_point (column : i32) (line : string) : option day_builder::hourly_point =
+    := f : array string = sm'::split "," line |> array
+    ?= iso_hour (field f 0i32) ?|
+    | Some h =>
+        := v = sm'::trim (field f column)
+        ? v = "" || v = "nan" || v = "NaN"
+        ?> None
+        |:
+            ?= float_of v ?|
+            | Some x => Some (day_builder::point h x)
+            | None => None
+    | None => None
+
+:= csv_points (column : i32) (text : string) : array day_builder::hourly_point =
+    sm'::split "\n" text |> array |> am'::choose (csv_point column)
+
+:= psv_point (at : array i32) (line : string) : option day_builder::hourly_point =
+    := f : array string = sm'::split "|" line |> array
+    ?=
+        int_of (field f (am'::index 0i32 at)),
+        int_of (field f (am'::index 1i32 at)),
+        int_of (field f (am'::index 2i32 at)),
+        int_of (field f (am'::index 3i32 at))
+    ?|
+    | Some y, Some m, Some d, Some h =>
+        := v = field f (am'::index 4i32 at)
+        ? station_hourly::value_present v
+            && station_hourly::code_fails (station_hourly::strict_failures ()) (field f (am'::index 5i32 at)) = false
+        ?>
+            ?= float_of v ?|
+            | Some x => Some (day_builder::point (station_hourly::hour_index y m d h) x)
+            | None => None
+        |: None
+    | _ => None
+
+:= psv_columns (header : string) : array i32 =
+    := cols : array string = sm'::split "|" header |> array
+    arraym::init (dyn 6i32) (\ i =>
+        station_hourly::column cols (
+            ? i = 0i32
+            ?> "Year"
+            |? i = 1i32
+            ?> "Month"
+            |? i = 2i32
+            ?> "Day"
+            |? i = 3i32
+            ?> "Hour"
+            |? i = 4i32
+            ?> "temperature"
+            |: "temperature_Quality_Code"
+        )
+    )
+
+:= psv_points (text : string) : array day_builder::hourly_point =
+    := lines : array string = sm'::split "\n" text |> array
+    ? (am'::length lines : i32) < 2i32
+    ?> arraym::init (dyn 0i32) (\ _ => day_builder::point 0i32 0.0)
+    |:
+        := at = psv_columns (am'::index 0i32 lines)
+        ? at |> arraym::fold (\ ok c => ok && c >= 0i32) true
+        ?> lines |> am'::choose (psv_point at)
+        |: arraym::init (dyn 0i32) (\ _ => day_builder::point 0i32 0.0)
+
+:= merra_minutes (line : string) : option i32 =
+    := rest : array string = sm'::split "T2M.time=" line |> array
+    := tail = field rest 1i32
+    := head : array string = sm'::split "]" tail |> array
+    int_of (field head 0i32)
+
+:= last_field (line : string) : string =
+    := f : array string = sm'::split "," line |> array
+    field f ((am'::length f : i32) - 1i32)
+
+:= merra_point (day_hour : i32) (line : string) : option day_builder::hourly_point =
+    ? sm'::starts_with "T2M.T2M[T2M.time=" line ?>
+        ?=
+            merra_minutes line,
+            float_of (last_field line)
+        ?|
+        | Some minutes, Some k => Some (day_builder::point (day_hour + minutes / 60i32) (k - 273.15))
+        | _ => None
+    |: None
+
+:= merra_points (date : string) (text : string) : array day_builder::hourly_point =
+    ?=
+        int_of (sm'::substring 0i32 4i32 date),
+        int_of (sm'::substring 4i32 2i32 date),
+        int_of (sm'::substring 6i32 2i32 date)
+    ?|
+    | Some y, Some m, Some d =>
+        sm'::split "\n" text |> array |> am'::choose (merra_point (station_hourly::hour_index y m d 0i32))
+    | _ => arraym::init (dyn 0i32) \ _ => day_builder::point 0i32 0.0
+
+:= hundredths (v : f64) : i32 = conv (math::floor (v * 100.0 + 0.5))
+
+:= point_text (p : day_builder::hourly_point) : string =
+    ";" ++#? day_builder::hour_of p ++# "=" ++#? hundredths (day_builder::value_of p)
+
+:= hours_and_values (pts : array day_builder::hourly_point) : string =
+    pts |> arraym::fold (\ acc p => acc ++# point_text p) ""
+
+///> rust
+///> typescript
+:# an_open_meteo_csv_row_is_a_utc_hour_and_a_value_and_nan_rows_are_absent =
+    := text =
+        "latitude,longitude\n1,2\n\ntime,temperature_2m (C),dew_point_2m (C)\n"
+        ++# "2001-01-01T00:00,12.5,8.0\n2001-01-01T01:00,nan,7.5\n2001-01-02T03:00,10.25,6.0\n"
+    (
+        hours_and_values (csv_points 1i32 text),
+        hours_and_values (csv_points 2i32 text)
+    )
+    |> _assert_eq (";0=1250;27=1025", ";0=800;1=750;27=600")
+
+///> rust
+///> typescript
+:# a_ghcnh_row_passes_only_with_a_present_value_and_no_strict_failure_code =
+    := text =
+        "Station_ID|Year|Month|Day|Hour|Minute|temperature|temperature_Quality_Code\n"
+        ++# (
+            "X|2001|1|1|0|0|10.5|\nX|2001|1|1|1|0|10.1|s\nX|2001|1|1|2|0|-9999|\nX|2001|1|1|3|0|9.9|U\n"
+            ^^ "X|2001|1|1|4|0|9.8|1\n"
+        )
+    hours_and_values (psv_points text) |> _assert_eq ";0=1050;4=980"
+
+///> rust
+///> typescript
+:# a_merra2_half_hour_mean_bins_to_its_utc_hour_in_celsius =
+    := text =
+        "Dataset: x\nT2M.lon, -9.375\nT2M.T2M[T2M.time=0][T2M.lat=38.5], 287.25\n"
+        ^^ "T2M.T2M[T2M.time=60][T2M.lat=38.5], 288.15\n"
+    hours_and_values (merra_points "20010102" text) |> _assert_eq ";24=1410;25=1500"

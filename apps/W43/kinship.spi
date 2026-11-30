@@ -1,0 +1,112 @@
+///- --package .
+:# kinship static =
+    :< testing
+
+:< sm'_operators
+
+:| kin_bound =
+    | SharedAncestry : f64 * i32
+    | NoneFoundWithin : i32
+
+:= kinship_of (coefficient : f64) (depth : i32) : option kin_bound =
+    ? depth < 1i32 || coefficient < 0.0 || coefficient > 0.5 ?> None |? coefficient = 0.0 ?> Some (NoneFoundWithin depth) |: Some (SharedAncestry (coefficient, depth))
+
+:= at_least (k : kin_bound) : f64 =
+    ?= k ?|
+    | SharedAncestry (c, _) => c
+    | NoneFoundWithin _ => 0.0
+
+:= searched_depth (k : kin_bound) : i32 =
+    ?= k ?|
+    | SharedAncestry (_, d) => d
+    | NoneFoundWithin d => d
+
+:= may_call_unrelated (k : kin_bound) (needed : i32) : bool =
+    ?= k ?|
+    | SharedAncestry _ => false
+    | NoneFoundWithin d => d >= needed
+
+:| relation =
+    | FullSiblingsOrCloser
+    | HalfSiblings
+    | FirstCousins
+    | HalfFirstCousins
+    | SecondCousinsOrFurther
+    | NoneFound
+
+:= relation_of (k : kin_bound) : relation =
+    := c = at_least k
+    ? c >= 0.25 ?> FullSiblingsOrCloser |? c >= 0.125 ?> HalfSiblings |? c >= 0.0625 ?> FirstCousins |? c >= 0.03125 ?> HalfFirstCousins |? c > 0.0 ?> SecondCousinsOrFurther |: NoneFound
+
+:= relation_rank (r : relation) : i32 =
+    ?= r ?|
+    | FullSiblingsOrCloser => 5i32
+    | HalfSiblings => 4i32
+    | FirstCousins => 3i32
+    | HalfFirstCousins => 2i32
+    | SecondCousinsOrFurther => 1i32
+    | NoneFound => 0i32
+
+:| cousin_kind =
+    | FatherBrotherDaughter
+    | MotherSisterDaughter
+    | FatherSisterDaughter
+    | MotherBrotherDaughter
+
+:| descent =
+    | Patrilineal
+    | Matrilineal
+    | Bilateral
+
+:= genetic_coefficient (_ : cousin_kind) : f64 = 0.0625
+
+:= is_parallel (k : cousin_kind) : bool =
+    ?= k ?|
+    | FatherBrotherDaughter => true
+    | MotherSisterDaughter => true
+    | FatherSisterDaughter => false
+    | MotherBrotherDaughter => false
+
+:= through_fathers (k : cousin_kind) : bool =
+    ?= k ?|
+    | FatherBrotherDaughter => true
+    | _ => false
+
+:= through_mothers (k : cousin_kind) : bool =
+    ?= k ?|
+    | MotherSisterDaughter => true
+    | _ => false
+
+:= same_lineage (d : descent) (k : cousin_kind) : bool =
+    ?= d ?|
+    | Patrilineal => through_fathers k
+    | Matrilineal => through_mothers k
+    | Bilateral => true
+
+:= lineage_count (d : descent) : i32 =
+    [ FatherBrotherDaughter; MotherSisterDaughter; FatherSisterDaughter; MotherBrotherDaughter ] |> listm::fold (\ (n : i32) (k : cousin_kind) => ? same_lineage d k ?> n + 1i32 |: n) 0i32
+
+///> rust
+///> gleam
+:# every_first_cousin_is_equally_related_but_lineage_splits_them =
+    := near = dyn (\ (x : f64) (y : f64) => (x - y) * (x - y) < 0.0000001)
+    (near (genetic_coefficient FatherBrotherDaughter) (genetic_coefficient MotherBrotherDaughter), same_lineage Patrilineal FatherBrotherDaughter, same_lineage Patrilineal MotherBrotherDaughter, same_lineage Matrilineal MotherSisterDaughter, lineage_count Patrilineal, lineage_count Matrilineal, lineage_count Bilateral, is_parallel FatherSisterDaughter)
+    |> _assert_eq (!+, !+, !-, !+, 1i32, 1i32, 4i32, !-)
+
+///> rust
+///> gleam
+:# a_kinship_names_its_relation_from_the_coefficient_found =
+    := rank = dyn (\ (c : f64) => kinship_of c 5i32 |> optionm::map (\ (k : kin_bound) => relation_rank (relation_of k)))
+    (rank 0.25, rank 0.125, rank 0.0625, rank 0.03125, rank 0.015625, rank 0.0, rank 0.75)
+    |> _assert_eq (Some 5i32, Some 4i32, Some 3i32, Some 2i32, Some 1i32, Some 0i32, None)
+
+///> rust
+///> gleam
+:# no_shared_ancestor_is_unrelated_only_as_deep_as_the_search =
+    := call = dyn (\ (c : f64) (d : i32) (needed : i32) => kinship_of c d |> optionm::map (\ (k : kin_bound) => may_call_unrelated k needed))
+    (call 0.0 3i32 5i32, call 0.0 6i32 5i32, call 0.0625 6i32 5i32, kinship_of 0.0 0i32 |> optionm::map searched_depth)
+    |> _assert_eq (Some false, Some true, Some false, None)
+
+///> rust
+:# a_relation_is_not_a_kinship fails "Unification" =
+    at_least FirstCousins |> ignore

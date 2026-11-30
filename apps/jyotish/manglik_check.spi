@@ -1,0 +1,80 @@
+///- --package .
+:# manglik_check static =
+    :< testing
+
+:< sm'_operators
+:< chart
+:< manglik
+
+:= cell (f : array string) (i : i32) : string = ? i >= 0i32 && i < (am'::length f : i32) ?> sm'::trim (am'::index i f) |: ""
+
+:= int_of (text : string) : option i32 = sm'::trim text |> convert::try_convert
+
+:= school_named (name : string) : option manglik_school =
+    ?= name ?|
+    | "RathSouth" => Some RathSouth
+    | "RathNorth" => Some RathNorth
+    | "ClassicalSouth" => Some ClassicalSouth
+    | "ClassicalNorth" => Some ClassicalNorth
+    | _ => None
+
+:= school_index (s : manglik_school) : i32 =
+    ?= s ?|
+    | RathSouth => 0i32
+    | RathNorth => 1i32
+    | ClassicalSouth => 2i32
+    | ClassicalNorth => 3i32
+
+:! !! manglik_oracle_row = { school : manglik_school; reference : rashi_sign; mangala : rashi_sign; theirs : bool }
+
+:= oracle_row_of (line : string) : option manglik_oracle_row =
+    := f : array string = sm'::split " " (sm'::trim line) |> array
+    := verdict = cell f 4i32
+    ? cell f 0i32 <> "M" || (verdict <> "0" && verdict <> "1")
+    ?> None
+    |:
+        ?= school_named (cell f 1i32) ?|
+        | Some s =>
+            ?= int_of (cell f 2i32) |> optionm::bind rashi_of_number ?|
+            | Some r =>
+                int_of (cell f 3i32) |> optionm::bind rashi_of_number
+                |> optionm::map (\ (m : rashi_sign) => manglik_oracle_row { school = s; reference = r; mangala = m; theirs = verdict = "1" })
+            | None => None
+        | None => None
+
+:= row_school ((manglik_oracle_row o) : manglik_oracle_row) : manglik_school = o::school
+
+:= row_agrees ((manglik_oracle_row o) : manglik_oracle_row) : bool = manglik_from o::school o::reference o::mangala = o::theirs
+
+:= row_miss (line : string) : option (i32 * i32) =
+    oracle_row_of line |> optionm::map (\ (o : manglik_oracle_row) => school_index (row_school o), ? row_agrees o ?> 0i32 |: 1i32)
+
+:= tally (acc : list i32) (line : string) : list i32 =
+    ?= row_miss line ?|
+    | Some (k, miss) => acc |> listm::fold (\ (st : i32 * list i32) (v : i32) => := i, out = st in i + 1i32, (? i = k ?> v + miss |: v) :: out) (0i32, []) |> snd |> listm::rev
+    | None => acc
+
+:= main () : i32 =
+    := rows : array string = sm'::split "\n" (file_system::read_all_text (env::get_environment_variable "ORACLE")) |> array
+    := counted : i32 = rows |> arraym::fold (\ (n : i32) (l : string) => ? sm'::starts_with "M " l ?> n + 1i32 |: n) 0i32
+    := misses = rows |> arraym::fold tally [ 0i32; 0i32; 0i32; 0i32 ]
+    ?= misses ?|
+    | [ a; b; c; d ] => console::write_line ("MANGLIK-ORACLE rows=" ++#? counted ++# " mismatches: RathSouth=" ++#? a ++# " RathNorth=" ++#? b ++# " ClassicalSouth=" ++#? c ++# " ClassicalNorth=" ++#? d)
+    | _ => console::write_line "MANGLIK-ORACLE bad tally"
+    0i32
+
+///> rust
+:# an_oracle_row_decodes_once_and_bad_signs_or_verdicts_are_refused =
+    [ "M RathSouth 1 7 1"; "M RathSouth 0 7 1"; "M RathSouth 1 13 1"; "M RathSouth 1 7 x"; "M Other 1 7 1"; "D 1 2 3" ]
+    |> listm::map (\ (l : string) => oracle_row_of l |> optionm::map (\ (o : manglik_oracle_row) => school_index (row_school o)))
+    |> _assert_eq [ Some 0i32; None; None; None; None; None ]
+
+///> rust
+:# mangala_in_the_seventh_from_the_reference_is_manglik_in_every_school =
+    [ "M RathSouth 1 7 1"; "M RathNorth 1 7 1"; "M ClassicalSouth 1 7 1"; "M ClassicalNorth 1 7 1"; "M RathSouth 1 7 0" ]
+    |> listm::map row_miss
+    |> _assert_eq [ Some (0i32, 0i32); Some (1i32, 0i32); Some (2i32, 0i32); Some (3i32, 0i32); Some (0i32, 1i32) ]
+
+///> rust
+:# a_bare_record_is_not_an_oracle_row fails "(manglik_oracle_row : *)" =
+    row_agrees 1i32 |> ignore

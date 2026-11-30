@@ -1,0 +1,124 @@
+///- --package .
+:# zeta_weil static =
+    :< testing
+
+:< zeta
+
+:= fejer_supports () : list f64 = [ 0.5; 1.0; 1.5; 2.0; 2.5; 3.0; 3.5; 4.0; 5.0; 6.0; 7.0; 8.0 ]
+
+:~ least_weil (worst : f64) (l : f64) : f64 =
+    := w = weil_right l
+    ? w < worst ?> w |: worst
+
+:~ least_weil_on (supports : list f64) : f64 = supports |> listm::fold least_weil 1.0
+
+:~ highest (top : f64) (y : f64) : f64 = ? y > top ?> y |: top
+
+:~ zero_side (l : f64) : f64 = weil_zeros l (odlyzko_first_hundred ()) 0.0
+
+:~ zero_side_estimate (l : f64) : f64 =
+    := top = odlyzko_first_hundred () |> listm::fold highest 0.0
+    zero_side l + 4.0 / (2.0 * pi * l * l) * (log (top / (2.0 * pi)) + 1.0) / top
+
+:~ zeros_undershoot (ok : bool) (l : f64) : bool = ok && zero_side l < weil_right l
+
+:~ zeros_agree (ok : bool) (l : f64) : bool =
+    := w = weil_right l
+    ok && distance w (zero_side_estimate l) < 0.02 * w
+
+///> rust
+:# the_prime_side_weil_functional_is_positive_on_the_fejer_family =
+    (least_weil_on (fejer_supports ()) > 0.0005) |> _assert_eq !+
+
+///> rust
+:# a_hundred_zeros_on_the_line_undershoot_the_prime_side_everywhere =
+    fejer_supports () |> listm::fold zeros_undershoot !+ |> _assert_eq !+
+
+///> rust
+:# the_zero_side_with_its_density_tail_matches_the_prime_side_within_two_percent =
+    fejer_supports () |> listm::fold zeros_agree !+ |> _assert_eq !+
+
+:! !! two_indicator = { l : f64; s : f64; d : f64 }
+
+:= two_indicator_of (l : f64) (s : f64) (d : f64) : option two_indicator =
+    ? l > 0.0 && d >= 0.0 ?> Some (two_indicator { l = l; s = s; d = d }) |: None
+
+:= pair_weight ((two_indicator t) : two_indicator) (c : f64) : f64 = 1.0 + t::s * t::s + 2.0 * t::s * c
+
+:= pair_h (p : two_indicator) (r : f64) : f64 =
+    := (two_indicator t) = p
+    fejer_h t::l r * pair_weight p (cos (r * t::d))
+
+:= pair_h_imag (p : two_indicator) (y : f64) : f64 =
+    := (two_indicator t) = p
+    fejer_h_imag t::l y * pair_weight p ((exp (y * t::d) + exp (0.0 - y * t::d)) / 2.0)
+
+:= pair_g (p : two_indicator) (u : f64) : f64 =
+    := (two_indicator t) = p
+    (1.0 + t::s * t::s) * fejer_g t::l u + t::s * fejer_g t::l (u - t::d) + t::s * fejer_g t::l (u + t::d)
+
+:~ ^ pair_integral_from (p : two_indicator) (r : f64) (acc : f64) : f64 =
+    ? r > 20000.0 ?> acc |: pair_integral_from p (r + 0.01) (acc + pair_h p r * digamma_re 0.25 (r / 2.0))
+
+:= pair_tail (p : two_indicator) : f64 =
+    := (two_indicator t) = p
+    (1.0 + t::s * t::s) * weil_tail t::l
+
+:= pair_integral (p : two_indicator) : f64 = 2.0 * (pair_integral_from p 0.005 0.0 * 0.01 + pair_tail p) / (2.0 * pi)
+
+:~ ^ pair_primes_from (p : two_indicator) (n : i64) (acc : f64) : f64 =
+    := (two_indicator t) = p
+    := ln = log (conv n : f64)
+    ? ln >= t::l + t::d
+    ?> acc
+    |: pair_primes_from p (n + 1i64) (acc + mangoldt_at n / sqrt (conv n : f64) * pair_g p ln)
+
+:= pair_right (p : two_indicator) : f64 =
+    2.0 * pair_h_imag p 0.5 - pair_g p 0.0 * log pi + pair_integral p - 2.0 * pair_primes_from p 2i64 0.0
+
+:~ ^ pair_zeros (p : two_indicator) (zeros : list f64) (acc : f64) : f64 =
+    ?= zeros ?|
+    | [] => acc
+    | y :: rest => pair_zeros p rest (acc + 2.0 * pair_h p y)
+
+:~ ^ family_from (specs : list (f64 * f64 * f64)) : list two_indicator =
+    ?= specs ?|
+    | (l, sg, d) :: rest =>
+        ?= two_indicator_of l sg d ?|
+        | Some p => p :: family_from rest
+        | None => family_from rest
+    | [] => []
+
+:= two_indicator_family () : list two_indicator =
+    family_from
+        [
+            1.0, -1.0, 1.0; 1.0, -1.0, 2.0; 1.0, 1.0, 1.0; 1.0, 1.0, 2.0
+            2.0, -1.0, 2.0; 2.0, -1.0, 4.0; 2.0, 1.0, 2.0; 2.0, 1.0, 4.0
+            3.0, -1.0, 3.0; 3.0, -1.0, 6.0; 3.0, 1.0, 3.0; 3.0, 1.0, 6.0
+        ]
+
+:~ pair_check (acc : f64 * bool) (p : two_indicator) : f64 * bool =
+    := least, under = acc
+    := right = pair_right p
+    (? right < least ?> right |: least), under && pair_zeros p (odlyzko_first_hundred ()) 0.0 < right
+
+///> rust
+:# the_prime_side_is_positive_and_above_a_hundred_zeros_on_a_signed_two_indicator_family =
+    := least, under = two_indicator_family () |> listm::fold pair_check (1.0, !+)
+    (listm::length (two_indicator_family ()), least > 0.005, under) |> _assert_eq (12i32, !+, !+)
+
+///> rust
+:# with_no_shift_and_no_sign_the_pair_is_twice_the_fejer_functional =
+    ?= two_indicator_of 2.0 1.0 0.0 ?|
+    | Some p => (distance (pair_right p) (4.0 * weil_right 2.0) < 0.0005) |> _assert_eq !+
+    | None => failwith "l = 2, d = 0 is a valid pair"
+
+///> rust
+:# a_bare_support_is_not_a_two_indicator fails "(two_indicator : *)" =
+    pair_right 2.0 |> ignore
+
+:= far_supports () : list f64 = [ 10.0; 12.0 ]
+
+///> rust
+:# past_support_8_the_prime_side_stays_positive_and_matches_the_zero_side_within_two_percent =
+    (least_weil_on (far_supports ()) > 0.0003, far_supports () |> listm::fold zeros_agree !+) |> _assert_eq (!+, !+)

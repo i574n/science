@@ -1,0 +1,257 @@
+///- --package .
+:# station_hourly static =
+    :< testing
+
+:< sm'_operators
+
+:! hour_counts = { strict : i32; lenient : i32 }
+
+:! hourly_candidate = { place : station_select::station; km : f64; elevation_diff : f64; counts : hour_counts }
+
+:! !! hourly_station = { hourly_pick : hourly_candidate; hourly_qualifying : i32 }
+
+:| hourly_selection =
+    | Hourly : hourly_station
+    | HourlyNotApplicable : i32
+
+:= period_hours () : i32 = 175320i32
+
+:= strict_failures () : string = "abcdefhiklmnoprstuvwxz2367UPIMR"
+
+:= lenient_failures () : string = "abcdefhiklmnoprstuvwxz2367"
+
+:= days_from_civil (y : i32) (m : i32) (d : i32) : i32 =
+    calendar_axis::fixed_of y m d - calendar_axis::unix_day_offset ()
+
+:= hour_index (y : i32) (m : i32) (d : i32) (h : i32) : i32 =
+    (days_from_civil y m d - days_from_civil 2001i32 1i32 1i32) * 24i32 + h
+
+:~ ^ fails_from (set : string) (code : string) (i : i32) (n : i32) : bool =
+    ? i >= n ?> false |? sm'::contains (sm'::substring i 1i32 code) set ?> true |: fails_from set code (i + 1i32) n
+
+:= code_fails (set : string) (code : string) : bool =
+    := c = sm'::trim code
+    fails_from set c 0i32 (sm'::length c)
+
+:= value_present (text : string) : bool =
+    := t = sm'::trim text
+    ? t = "" || t = "-9999"
+    ?> false
+    |:
+        ?= (convert::try_convert t : option f64) ?|
+        | Some _ => true
+        | None => false
+
+:~ ^ column_from (cols : array string) (name : string) (i : i32) (n : i32) : i32 =
+    ? i >= n ?> 0i32 - 1i32 |? sm'::trim (am'::index i cols) = name ?> i |: column_from cols name (i + 1i32) n
+
+:= column (cols : array string) (name : string) : i32 = column_from cols name 0i32 (am'::length cols)
+
+:= field (f : array string) (i : i32) : string = ? i >= 0i32 && i < (am'::length f : i32) ?> am'::index i f |: ""
+
+:= int_of (text : string) : option i32 = sm'::trim text |> convert::try_convert
+
+:~ mark_line (strict : array_base bool) (lenient : array_base bool) (at : array i32) (line : string) : () =
+    := f : array string = sm'::split "|" line |> array
+    ?=
+        int_of (field f (am'::index 0i32 at)),
+        int_of (field f (am'::index 1i32 at)),
+        int_of (field f (am'::index 2i32 at)),
+        int_of (field f (am'::index 3i32 at))
+    ?|
+    | Some y, Some m, Some d, Some h =>
+        := k = hour_index y m d h
+        ? k >= 0i32 && k < period_hours () && value_present (field f (am'::index 4i32 at)) ?>
+            := code = field f (am'::index 5i32 at)
+            ? code_fails (strict_failures ()) code ?> () |: am'::set_base strict k true
+            ? code_fails (lenient_failures ()) code ?> () |: am'::set_base lenient k true
+        |: ()
+    | _ => ()
+
+:~ mark_text (strict : array_base bool) (lenient : array_base bool) (text : string) : () =
+    := lines : array string = sm'::split "\n" text |> array
+    ? (am'::length lines : i32) < 2i32
+    ?> ()
+    |:
+        := cols : array string = sm'::split "|" (am'::index 0i32 lines) |> array
+        := at : array i32 =
+            arraym::init (dyn 6i32) (\ i =>
+                column cols (
+                    ? i = 0i32
+                    ?> "Year"
+                    |? i = 1i32
+                    ?> "Month"
+                    |? i = 2i32
+                    ?> "Day"
+                    |? i = 3i32
+                    ?> "Hour"
+                    |? i = 4i32
+                    ?> "temperature"
+                    |: "temperature_Quality_Code"
+                )
+            )
+        ? at |> arraym::fold (\ ok c => ok && c >= 0i32) true
+        ?> lines |> arraym::fold (\ _ line => mark_line strict lenient at line) ()
+        |: ()
+
+:~ ^ count_from (a : array_base bool) (i : i32) (n : i32) (acc : i32) : i32 =
+    ? i >= n ?> acc |? am'::index_base i a ?> count_from a (i + 1i32) n (acc + 1i32) |: count_from a (i + 1i32) n acc
+
+:~ blank_hours () : array_base bool =
+    := a : array_base bool = am'::create_base (period_hours ())
+    := idx : array i32 = arraym::init (dyn (period_hours ())) (\ i => i)
+    idx |> arraym::fold (\ _ i => am'::set_base a i false) ()
+    a
+
+:= counts_of (texts : array string) : hour_counts =
+    := strict = blank_hours ()
+    := lenient = blank_hours ()
+    texts |> arraym::fold (\ _ t => mark_text strict lenient t) ()
+    hour_counts {
+        strict = count_from strict 0i32 (period_hours ()) 0i32
+        lenient = count_from lenient 0i32 (period_hours ()) 0i32
+    }
+
+:= counts_of_paths (paths : array string) : hour_counts =
+    := strict = blank_hours ()
+    := lenient = blank_hours ()
+    paths |> arraym::fold (\ _ p => mark_text strict lenient (file_system::read_text_or_empty p)) ()
+    hour_counts {
+        strict = count_from strict 0i32 (period_hours ()) 0i32
+        lenient = count_from lenient 0i32 (period_hours ()) 0i32
+    }
+
+:= share (n : i32) : f64 = conv n / conv (period_hours ())
+
+:= strict_of ((hour_counts k) : hour_counts) : i32 = k::strict
+
+:= lenient_of ((hour_counts k) : hour_counts) : i32 = k::lenient
+
+:= candidate_of (la : f64) (lo : f64) (el : f64) (st : station_select::station) (k : hour_counts) : hourly_candidate =
+    := dz = station_select::station_elevation st - el
+    hourly_candidate {
+        place = st
+        km = station_select::km_between la lo (station_select::station_lat st) (station_select::station_lon st)
+        elevation_diff = ? dz < 0.0 ?> 0.0 - dz |: dz
+        counts = k
+    }
+
+:= km_of ((hourly_candidate c) : hourly_candidate) : f64 = c::km
+
+:= elevation_diff_of ((hourly_candidate c) : hourly_candidate) : f64 = c::elevation_diff
+
+:= counts_of_candidate ((hourly_candidate c) : hourly_candidate) : hour_counts = c::counts
+
+:= place_of ((hourly_candidate c) : hourly_candidate) : station_select::station = c::place
+
+:= qualifies_strict ((hourly_candidate c) : hourly_candidate) : bool =
+    c::km <= 50.0 && c::elevation_diff <= 300.0 && share (strict_of c::counts) >= 0.9
+
+:= qualifies_lenient ((hourly_candidate c) : hourly_candidate) : bool =
+    c::km <= 50.0 && c::elevation_diff <= 300.0 && share (lenient_of c::counts) >= 0.9
+
+:= nearer (best : option hourly_candidate) (c : hourly_candidate) : option hourly_candidate =
+    ?= best ?|
+    | Some b => ? km_of c < km_of b ?> Some c |: Some b
+    | None => Some c
+
+:= select_hourly (candidates : array hourly_candidate) : hourly_selection =
+    := ok : array hourly_candidate = candidates |> arraym::filter qualifies_strict
+    ?= ok |> arraym::fold nearer None ?|
+    | Some c => Hourly (hourly_station { hourly_pick = c; hourly_qualifying = am'::length ok })
+    | None => HourlyNotApplicable (am'::length candidates)
+
+:= lenient_pick (candidates : array hourly_candidate) : option hourly_candidate =
+    candidates |> arraym::filter qualifies_lenient |> arraym::fold nearer None
+
+:= hourly_pick_of ((hourly_station x) : hourly_station) : hourly_candidate = x::hourly_pick
+
+:= hourly_qualifying_of ((hourly_station x) : hourly_station) : i32 = x::hourly_qualifying
+
+:= hourly_picked_id (s : hourly_selection) : string =
+    ?= s ?|
+    | Hourly x => station_select::station_id (place_of (hourly_pick_of x))
+    | HourlyNotApplicable _ => "-"
+
+:= fake_hourly (id : string) (km : f64) (dz : f64) (strict : i32) (lenient : i32) : hourly_candidate =
+    hourly_candidate {
+        place = station_select::station { id = id; latitude = 0.0; longitude = 0.0; elevation = 0.0 }
+        km = km
+        elevation_diff = dz
+        counts = hour_counts { strict = strict; lenient = lenient }
+    }
+
+:= hourly_at (i : i32) : hourly_candidate =
+    ? i = 0i32
+    ?> fake_hourly "NEAR-EDITED" 2.0 10.0 150000i32 170000i32
+    |? i = 1i32
+    ?> fake_hourly "HIGH" 3.0 400.0 175000i32 175000i32
+    |: fake_hourly "OK" 6.0 20.0 160000i32 160000i32
+
+:= psv_fixture () : string =
+    "Station_ID|Year|Month|Day|Hour|Minute|temperature|temperature_Quality_Code\n"
+    ++# "X|2001|1|1|0|0|10.5|\n"
+    ++# "X|2001|1|1|0|30|10.7|\n"
+    ++# "X|2001|1|1|1|0|10.1|s\n"
+    ++# "X|2001|1|1|2|0|-9999|\n"
+    ++# "X|2001|1|1|3|0|9.9|U\n"
+    ++# "X|2001|1|1|4|0|9.8|1\n"
+    ++# "X|2001|1|1|5|0|9.7|15k\n"
+    ++# "X|2000|12|31|23|0|9.6|\n"
+    ++# "X|2020|12|31|23|0|9.5|A\n"
+    ++# "X|2021|1|1|0|0|9.4|\n"
+
+///> rust
+///> typescript
+:# the_period_spans_175320_hours_from_2001_to_2020 =
+    (
+        (
+            hour_index 2001i32 1i32 1i32 0i32,
+            hour_index 2020i32 12i32 31i32 23i32,
+            days_from_civil 2001i32 1i32 1i32
+        )
+        = (0i32, 175319i32, 11323i32)
+    )
+    |> _assert_eq true
+
+///> rust
+///> typescript
+:# a_failure_code_is_any_frozen_character_and_edited_values_fail_only_the_strict_set =
+    (
+        (
+            code_fails (strict_failures ()) "",
+            code_fails (strict_failures ()) "1",
+            code_fails (strict_failures ()) "A",
+            code_fails (strict_failures ()) "s",
+            code_fails (strict_failures ()) "15k",
+            code_fails (strict_failures ()) "U",
+            code_fails (lenient_failures ()) "U"
+        )
+        = (false, false, false, true, true, true, false)
+    )
+    |> _assert_eq true
+
+///> rust
+///> typescript
+:# an_hour_counts_once_when_a_present_value_passes_and_the_period_bounds_hold =
+    := texts : array string = arraym::init (dyn 1i32) (\ _ => psv_fixture ())
+    := k = counts_of texts
+    (strict_of k, lenient_of k) |> _assert_eq (3i32, 4i32)
+
+///> rust
+///> typescript
+:# the_hourly_rule_takes_the_nearest_station_with_90_pct_of_hours_under_the_strict_set =
+    := cands : array hourly_candidate = arraym::init (dyn 3i32) hourly_at
+    := lenient =
+        ?= lenient_pick cands ?|
+        | Some c => station_select::station_id (place_of c)
+        | None => "-"
+    (hourly_picked_id (select_hourly cands), lenient)
+    |> _assert_eq ("OK", "NEAR-EDITED")
+
+///> rust
+:# an_hourly_pick_is_not_a_daily_selected_station fails "selected_station" =
+    := cands : array hourly_candidate = arraym::init (dyn 3i32) hourly_at
+    ?= select_hourly cands ?|
+    | Hourly x => station_select::Selected x |> ignore
+    | HourlyNotApplicable _ => ()

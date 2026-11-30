@@ -1,0 +1,64 @@
+///- --package .
+:# koota_tables static =
+    :< testing
+
+:< sm'_operators
+:< koota
+
+:= cell_score (k : partners -> f64) (b : i32) (g : i32) : f64 =
+    moon_place_of_pada (4i32 * b) |> optionm::bind (\ bp => moon_place_of_pada (4i32 * g) |> optionm::map (\ gp => k (partners_of bp gp))) |> optionm'::default_value (0.0 - 1.0)
+
+:= table_lines (name : string) (k : partners -> f64) : list string =
+    := score = dyn (\ (b : i32) (g : i32) => cell_score k b g)
+    := n = dyn 27i32
+    listm::init n (\ (b : i32) => b)
+    |> listm::fold (\ (acc : list string) (b : i32) =>
+        listm::init n (\ (g : i32) => g)
+        |> listm::fold (\ (inner : list string) (g : i32) => (name ++# "\t" ++# sm'::show b ++# "\t" ++# sm'::show g ++# "\t" ++# sm'::format_fixed 2i32 (score b g)) :: inner) acc) []
+    |> listm::rev
+
+:= block_lines (name : string) (k : partners -> f64) : list string =
+    := n = dyn 27i32
+    listm::init n (\ (b : i32) => b)
+    |> listm::fold (\ (acc : list string) (b : i32) =>
+        listm::init n (\ (g : i32) => g)
+        |> listm::fold (\ (inner : list string) (g : i32) => (name ++# "\t" ++# sm'::show b ++# "\t" ++# sm'::show g ++# "\t" ++# sm'::format_fixed 4i32 (koota_blocks::block_mean k b g)) :: inner) acc) []
+    |> listm::rev
+
+:= pada_lines (name : string) (k : partners -> f64) : list string =
+    := score = dyn (\ (b : i32) (g : i32) => koota_blocks::pada_score k b g)
+    := n = dyn 108i32
+    listm::init n (\ (b : i32) => b)
+    |> listm::fold (\ (acc : list string) (b : i32) =>
+        listm::init n (\ (g : i32) => g)
+        |> listm::fold (\ (inner : list string) (g : i32) => (name ++# "\t" ++# sm'::show b ++# "\t" ++# sm'::show g ++# "\t" ++# sm'::format_fixed 2i32 (score b g)) :: inner) acc) []
+    |> listm::rev
+
+:= class_lines () : list string =
+    listm::init 27i32 (\ (n : i32) => n)
+    |> listm::map (\ (n : i32) => "class\t" ++# sm'::show n ++# "\t" ++# sm'::show (gana_rank (gana_of n)) ++# "\t" ++# sm'::show (nadi_rank (nadi_of n)))
+
+:= main () : i32 =
+    := emit = dyn (\ (lines : list string) => lines |> listm::iter console::write_line)
+    emit (table_lines "tara" (dyn (tara_by Classical)))
+    emit (table_lines "yoni" (dyn (yoni_points Classical)))
+    emit (table_lines "gana" (dyn gana_points))
+    emit (table_lines "nadi" (dyn nadi_points))
+    emit (class_lines ())
+    emit (block_lines "avg_varna" (dyn (varna_by Classical)))
+    emit (block_lines "avg_vashya" (dyn (vashya_by Classical)))
+    emit (block_lines "avg_tara" (dyn (tara_by Classical)))
+    emit (block_lines "avg_yoni" (dyn (yoni_points Classical)))
+    emit (block_lines "avg_maitri" (dyn maitri_points))
+    emit (block_lines "avg_gana" (dyn gana_points))
+    emit (block_lines "avg_bhakoot" (dyn (bhakoot_by Classical)))
+    emit (block_lines "avg_nadi" (dyn nadi_points))
+    emit (pada_lines "pada_varna" (dyn (varna_by Classical)))
+    emit (pada_lines "pada_vashya" (dyn (vashya_by Classical)))
+    emit (pada_lines "pada_tara" (dyn (tara_by Classical)))
+    emit (pada_lines "pada_yoni" (dyn (yoni_points Classical)))
+    emit (pada_lines "pada_maitri" (dyn maitri_points))
+    emit (pada_lines "pada_gana" (dyn gana_points))
+    emit (pada_lines "pada_bhakoot" (dyn (bhakoot_by Classical)))
+    emit (pada_lines "pada_nadi" (dyn nadi_points))
+    0i32

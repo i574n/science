@@ -1,0 +1,57 @@
+///- --package .
+:# mbti_beebe static =
+    :< testing
+
+:< sm'_operators
+:< mbti_core
+
+:| archetype =
+    | Hero
+    | Parent
+    | Child
+    | Anima
+    | Opposing
+    | Critic
+    | Trickster
+    | Demon
+
+:~ ^ nth_archetype (xs : list archetype) (k : i32) : option archetype =
+    ?= xs ?|
+    | x :: rest => ? k <= 0i32 ?> Some x |: nth_archetype rest (k - 1i32)
+    | [] => None
+
+:= archetype_at (position : i32) : option archetype =
+    := order = [ Hero; Parent; Child; Anima; Opposing; Critic; Trickster; Demon ]
+    ? position < 0i32 ?> None |: nth_archetype order position
+
+:= is_shadow (a : archetype) : bool =
+    ?= a ?|
+    | Opposing => !+
+    | Critic => !+
+    | Trickster => !+
+    | Demon => !+
+    | _ => !-
+
+:~ ^ drop_four (xs : list i32) (k : i32) : list i32 =
+    ?= xs ?|
+    | _ :: rest => ? k <= 0i32 ?> xs |: drop_four rest (k - 1i32)
+    | [] => []
+
+:= shadow_ranks (t : mbti_type) : list i32 = drop_four (ranks_of (beebe_stack t)) 4i32
+
+:= shadow_flag (n : i32) (a : option archetype) : i32 =
+    ?= a ?|
+    | Some x => ? is_shadow x ?> n + 1i32 |: n
+    | None => n
+
+:= opposing_ranks (t : mbti_type) : list i32 = ranks_of (grant_stack (flip_energy_and_lifestyle t))
+
+///> rust
+:# the_shadow_of_every_type_is_the_conscious_stack_of_its_opposing_personality =
+    for_every (\ (t : mbti_type) => shadow_ranks t = opposing_ranks t) |> _assert_eq !+
+
+///> rust
+:# four_of_the_eight_archetypes_are_shadows =
+    := all = [ 0i32; 1i32; 2i32; 3i32; 4i32; 5i32; 6i32; 7i32 ] |> listm::map archetype_at
+    := shadows = all |> listm::fold shadow_flag 0i32
+    (shadows, archetype_at 8i32 |> optionm::map is_shadow) |> _assert_eq (4i32, None)

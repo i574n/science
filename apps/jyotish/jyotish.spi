@@ -1,0 +1,88 @@
+///- --package .
+:# jyotish static =
+    :< testing
+
+:< sm'_operators
+:< astro
+
+:! tropical_longitude = f64
+
+:! sidereal_longitude = f64
+
+:! !! ayanamsa = { name : string; degrees : f64; provisional : bool }
+
+:= ayanamsa_degrees ((ayanamsa a) : ayanamsa) : f64 = a::degrees
+
+:= ayanamsa_name ((ayanamsa a) : ayanamsa) : string = a::name
+
+:= is_provisional ((ayanamsa a) : ayanamsa) : bool = a::provisional
+
+:= years_from_j2000 (jd : f64) : f64 = (jd - 2451545.0) / 365.25
+
+:= lahiri_provisional (jd : f64) : ayanamsa =
+    ayanamsa { name = "lahiri-linear"; degrees = 23.85 + years_from_j2000 jd * 50.29 / 3600.0; provisional = !+ }
+
+:= tropical_value ((tropical_longitude t) : tropical_longitude) : f64 = t
+
+:= sidereal_value ((sidereal_longitude s) : sidereal_longitude) : f64 = s
+
+:= sidereal_of (a : ayanamsa) (t : tropical_longitude) : sidereal_longitude =
+    sidereal_longitude (wrap (tropical_value t - ayanamsa_degrees a) 360.0)
+
+:= moon_tropical (jd : f64) : tropical_longitude = tropical_longitude (moon_at jd)::longitude
+
+:= tithi_of_elongation (e : f64) : i32 = conv (math::floor (wrap e 360.0 / 12.0)) + 1i32
+
+:= tithi (jd : f64) : i32 = tithi_of_elongation (elongation jd)
+
+:| paksha =
+    | Shukla
+    | Krishna
+
+:= paksha_of (t : i32) : paksha = ? t <= 15i32 ?> Shukla |: Krishna
+
+:= nakshatra_of (s : sidereal_longitude) : i32 = conv (math::floor (sidereal_value s * 27.0 / 360.0)) + 1i32
+
+:= nakshatra (a : ayanamsa) (jd : f64) : i32 = nakshatra_of (sidereal_of a (moon_tropical jd))
+
+:= rashi_of (s : sidereal_longitude) : i32 = conv (math::floor (sidereal_value s / 30.0)) + 1i32
+
+:= at (y : i32) (m : i32) (d : i32) (minute : f64) : f64 =
+    julian_day (civil_date { year = y; month = m; day = d }) minute
+
+///> rust
+:# tithi_turns_over_at_the_new_moon_of_2026_07_14 =
+    (tithi (at 2026i32 7i32 14i32 (9.0 * 60.0 + 43.0 - 90.0)), tithi (at 2026i32 7i32 14i32 (9.0 * 60.0 + 43.0 + 90.0)))
+    |> _assert_eq (30i32, 1i32)
+
+///> rust
+:# tithi_and_paksha_follow_the_elongation =
+    (
+        tithi_of_elongation 0.0,
+        tithi_of_elongation 11.99,
+        tithi_of_elongation 180.0,
+        tithi_of_elongation 359.9,
+        paksha_of 15i32,
+        paksha_of 16i32
+    )
+    |> _assert_eq (1i32, 1i32, 16i32, 30i32, Shukla, Krishna)
+
+///> rust
+:# nakshatra_and_rashi_cut_the_sidereal_circle =
+    (
+        nakshatra_of (sidereal_longitude 0.0),
+        nakshatra_of (sidereal_longitude 13.34),
+        nakshatra_of (sidereal_longitude 359.99),
+        rashi_of (sidereal_longitude 29.99),
+        rashi_of (sidereal_longitude 30.0)
+    )
+    |> _assert_eq (1i32, 2i32, 27i32, 1i32, 2i32)
+
+///> rust
+:# the_linear_lahiri_is_marked_provisional =
+    := a = lahiri_provisional 2451545.0
+    (ayanamsa_name a, is_provisional a, ayanamsa_degrees a) |> _assert_eq ("lahiri-linear", !+, 23.85)
+
+///> rust
+:# a_sidereal_longitude_is_not_a_tropical_one fails "(tropical_longitude : *)" =
+    sidereal_of (lahiri_provisional 2451545.0) (sidereal_longitude 10.0) |> ignore

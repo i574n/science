@@ -1,0 +1,6 @@
+packageDir = '../../deps/spiral/lib'
+packages = ['|core-', 'spiral-', '../../../html/html_ui-']
+modules = '''
+calendar_cycles
+calendar_tab
+'''

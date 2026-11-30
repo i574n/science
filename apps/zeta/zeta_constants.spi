@@ -1,0 +1,172 @@
+///- --package .
+:# zeta_constants static =
+    :< testing
+
+:< sm'_operators
+:< zeta
+
+:| provenance =
+    | Staged : string * string
+    | ExternalOracle : string * string
+    | Measured : string * f64
+
+:! !! certified = { value : f64; low : f64; high : f64; provenance : provenance; compiler : string }
+
+:~ ^ hex16_from (t : string) (i : i32) : bool =
+    ? i >= 16i32
+    ?> !+
+    |: (sm'::index_of (sm'::substring i 1i32 t) "0123456789abcdef" : i32) >= 0i32 && hex16_from t (i + 1i32)
+
+:= is_sha16 (t : string) : bool = (sm'::length t : i32) = 16i32 && hex16_from t 0i32
+
+:= mint (value : f64) (low : f64) (high : f64) (p : provenance) (compiler : string) : option certified =
+    ? low <= value && value <= high && is_sha16 compiler
+    ?> Some (certified { value = value; low = low; high = high; provenance = p; compiler = compiler })
+    |: None
+
+:= certified_value ((certified c) : certified) : f64 = c::value
+
+:= certified_low ((certified c) : certified) : f64 = c::low
+
+:= certified_high ((certified c) : certified) : f64 = c::high
+
+:= certified_width (c : certified) : f64 = certified_high c - certified_low c
+
+:= contains (c : certified) (x : f64) : bool = certified_low c <= x && x <= certified_high c
+
+:~ ^ partial_sum (s : f64) (n : i32) (last : i32) (acc : f64) : f64 =
+    ? n > last ?> acc |: partial_sum s (n + 1i32) last (acc + 1.0 / (conv n ** s))
+
+:= zeta_by_tail (s : f64) (terms : i32) (compiler : string) : option certified =
+    := sum = partial_sum s 1i32 terms 0.0
+    := n : f64 = conv terms
+    := tail_low = 1.0 / ((s - 1.0) * (n + 1.0) ** (s - 1.0))
+    := tail_high = 1.0 / ((s - 1.0) * n ** (s - 1.0))
+    := low = sum + tail_low
+    := high = sum + tail_high
+    mint
+        ((low + high) / 2.0)
+        low
+        high
+        (Staged ("zeta_by_tail", "s=" ++# sm'::format_fixed 1i32 s ++# " terms=" ++# sm'::show terms))
+        compiler
+
+:~ ^ sign_bracket (lo : f64) (hi : f64) (z_lo : f64) (left : i32) : f64 * f64 =
+    ? left <= 0i32
+    ?> lo, hi
+    |:
+        := mid = (lo + hi) / 2.0
+        := z_mid = hardy_z_precise mid
+        ? (z_lo < 0.0) = (z_mid < 0.0)
+        ?> sign_bracket mid hi z_mid (left - 1i32)
+        |: sign_bracket lo mid z_lo (left - 1i32)
+
+:= zero_by_sign_change (lo : f64) (hi : f64) (steps : i32) (compiler : string) : option certified =
+    := z_lo = hardy_z_precise lo
+    := z_hi = hardy_z_precise hi
+    ? (z_lo < 0.0) = (z_hi < 0.0)
+    ?> None
+    |:
+        := a, b = sign_bracket lo hi z_lo steps
+        := za = hardy_z_precise a
+        := zb = hardy_z_precise b
+        ? abs za > 0.0 && abs zb > 0.0 && (za < 0.0) <> (zb < 0.0) ?>
+            mint
+                ((a + b) / 2.0)
+                a
+                b
+                (
+                    Staged (
+                        "hardy_z_sign_change",
+                        "bracket "
+                        ++# sm'::format_fixed 2i32 lo
+                        ++# ".."
+                        ++# sm'::format_fixed 2i32 hi
+                        ++# " steps "
+                        ++# sm'::show steps
+                    )
+                )
+                compiler
+        |: None
+
+:= provenance_text (p : provenance) : string =
+    ?= p ?|
+    | Staged (method, detail) => "staged " ++# method ++# " " ++# detail
+    | ExternalOracle (source, detail) => "oracle " ++# source ++# " " ++# detail
+    | Measured (source, value) => "measured " ++# source ++# " " ++# sm'::format_fixed 6i32 value
+
+:= certified_provenance ((certified c) : certified) : provenance = c::provenance
+
+:= certified_compiler ((certified c) : certified) : string = c::compiler
+
+:= outward_low (x : f64) : f64 = x - abs x * 0.000000000000001 - 0.000000000000000001
+
+:= outward_high (x : f64) : f64 = x + abs x * 0.000000000000001 + 0.000000000000000001
+
+:= quoted (t : string) : string = sm'::of_char '"' ++# t ++# sm'::of_char '"'
+
+:= rust_line (name : string) (suffix : string) (kind : string) (value : string) : string =
+    "pub const " ++# name ++# suffix ++# ": " ++# kind ++# " = " ++# value ++# ";" ++# sm'::of_char '\n'
+
+:= rust_const_block (name : string) (c : certified) : string =
+    rust_line name "_LOW" "f64" (sm'::format_fixed 18i32 (outward_low (certified_low c)))
+    ++# rust_line name "_HIGH" "f64" (sm'::format_fixed 18i32 (outward_high (certified_high c)))
+    ++# rust_line name "_PROVENANCE" "&str" (quoted (provenance_text (certified_provenance c)))
+    ++# rust_line name "_COMPILER" "&str" (quoted (certified_compiler c))
+
+:= core_sha16 () : string = "b8478e37ea8e990a"
+
+///> rust
+:# zeta_2_is_certified_to_contain_pi_squared_over_6 =
+    ?= zeta_by_tail 2.0 100000i32 (core_sha16 ()) ?|
+    | Some c => (contains c (pi * pi / 6.0), certified_width c < 0.0000001) |> _assert_eq (!+, !+)
+    | None => failwith "zeta(2) mints"
+
+///> rust
+:# zeta_3_is_certified_to_contain_apery_s_constant =
+    ?= zeta_by_tail 3.0 20000i32 (core_sha16 ()) ?|
+    | Some c => (contains c 1.2020569031595942, certified_width c < 0.00000001) |> _assert_eq (!+, !+)
+    | None => failwith "zeta(3) mints"
+
+///> rust
+:# a_constant_without_a_compiler_identity_or_outside_its_interval_is_refused =
+    (
+        mint 1.0 0.0 2.0 (Measured ("ledger", 1.0)) "short" |> optionm::map certified_value,
+        mint 3.0 0.0 2.0 (Measured ("ledger", 1.0)) (core_sha16 ()) |> optionm::map certified_value,
+        mint 1.0 0.0 2.0 (ExternalOracle ("server", "probe")) (core_sha16 ()) |> optionm::map certified_value
+    )
+    |> _assert_eq (None, None, Some 1.0)
+
+///> rust
+:# a_bare_number_is_not_a_certified_constant fails "(certified : *)" =
+    certified_value 1.6449 |> ignore
+
+///> rust
+:# the_first_zeta_zero_is_certified_inside_a_sign_change_of_hardy_z =
+    ?= zero_by_sign_change 14.13 14.14 14i32 (core_sha16 ()) ?|
+    | Some c => (contains c 14.134725141734693, certified_width c < 0.000001) |> _assert_eq (!+, !+)
+    | None => failwith "Z changes sign between 14.13 and 14.14"
+
+///> rust
+:# a_certified_constant_emits_a_rust_const_block_with_outward_bounds =
+    ?= zeta_by_tail 2.0 100000i32 (core_sha16 ()) ?|
+    | Some c =>
+        := text = rust_const_block "ZETA_2" c
+        (
+            outward_low (certified_low c) < certified_low c,
+            outward_high (certified_high c) > certified_high c,
+            outward_low (certified_low c) <= pi * pi / 6.0 && pi * pi / 6.0 <= outward_high (certified_high c),
+            sm'::starts_with "pub const ZETA_2_LOW: f64 = 1.64493" text,
+            sm'::contains (rust_line "ZETA_2" "_COMPILER" "&str" (quoted "b8478e37ea8e990a")) text
+        )
+        |> _assert_eq (!+, !+, !+, !+, !+)
+    | None => failwith "zeta(2) mints"
+
+///> rust
+:# the_zeta_2_bounds_in_femto_units_are_pinned =
+    ?= zeta_by_tail 2.0 100000i32 (core_sha16 ()) ?|
+    | Some c =>
+        := lo : i64 = conv (certified_low c * 1000000000000000.0) - 1i64
+        := hi : i64 = conv (certified_high c * 1000000000000000.0) + 2i64
+        (lo, hi) |> _assert_eq (1644934066798242i64, 1644934066898244i64)
+    | None => failwith "zeta(2) mints"

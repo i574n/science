@@ -1,0 +1,176 @@
+///- --package .
+:# series_emit static =
+    :< testing
+
+:< sm'_operators
+
+:= offset_at (i : i32) : i32 =
+    ?= place::place_at i ?|
+    | Some p => place::place_offset p
+    | None => 0i32
+
+:= join_step (acc : string) (piece : string) : string = ? acc = "" ?> piece |: acc ++# "," ++# piece
+
+:= temp_text (d : day_builder::temp_day) : string =
+    ? day_builder::temp_valid 18i32 d
+    ?> "[" ++#? day_builder::tmax_of d ++# "," ++#? day_builder::tmin_of d ++# "]"
+    |: "null"
+
+:= sum_text (d : day_builder::sum_day) : string =
+    ? day_builder::sum_valid 18i32 d ?> "" ++#? day_builder::total_of d |: "null"
+
+:= count_temp (need : i32) (days : array day_builder::temp_day) : i32 =
+    days |> arraym::fold (\ n d => ? day_builder::temp_valid need d ?> n + 1i32 |: n) 0i32
+
+:= count_sum (need : i32) (days : array day_builder::sum_day) : i32 =
+    days |> arraym::fold (\ n d => ? day_builder::sum_valid need d ?> n + 1i32 |: n) 0i32
+
+:= temp_source (name : string) (point : string) (days : array day_builder::temp_day) : string =
+    := n18 = count_temp 18i32 days
+    "{\"source\":\""
+    ++# name
+    ++# "\",\"element\":\"tmax_tmin_standard_day\",\"point\":\""
+    ++# point
+    ++# "\",\"valid_18\":"
+    ++#? n18
+    ++# ",\"dropped_18\":"
+    ++#? (day_builder::period_days () - n18)
+    ++# ",\"valid_22\":"
+    ++#? count_temp 22i32 days
+    ++# ",\"days\":["
+    ++# (days |> arraym::fold (\ acc d => join_step acc (temp_text d)) "")
+    ++# "]}"
+
+:= sum_source (name : string) (point : string) (days : array day_builder::sum_day) : string =
+    := n18 = count_sum 18i32 days
+    "{\"source\":\""
+    ++# name
+    ++# "\",\"element\":\"prcp_utc_day\",\"point\":\""
+    ++# point
+    ++# "\",\"valid_18\":"
+    ++#? n18
+    ++# ",\"dropped_18\":"
+    ++#? (day_builder::period_days () - n18)
+    ++# ",\"valid_22\":"
+    ++#? count_sum 22i32 days
+    ++# ",\"days\":["
+    ++# (days |> arraym::fold (\ acc d => join_step acc (sum_text d)) "")
+    ++# "]}"
+
+:= opt_text (o : option f64) : string =
+    ?= o ?|
+    | Some v => "" ++#? v
+    | None => "null"
+
+:= present (o : option f64) : i32 =
+    ?= o ?|
+    | Some _ => 1i32
+    | None => 0i32
+
+:= ghcnd_source (id : string) (days : array ghcnd_reader::daily_obs) : string =
+    := hi = days |> arraym::fold (\ n d => n + present (ghcnd_reader::tmax_of d)) 0i32
+    := lo = days |> arraym::fold (\ n d => n + present (ghcnd_reader::tmin_of d)) 0i32
+    := pr = days |> arraym::fold (\ n d => n + present (ghcnd_reader::prcp_of d)) 0i32
+    "{\"source\":\"ghcn-daily\",\"element\":\"tmax_tmin_prcp_observer_day\",\"station\":\""
+    ++# id
+    ++# "\",\"present_tmax\":"
+    ++#? hi
+    ++# ",\"present_tmin\":"
+    ++#? lo
+    ++# ",\"present_prcp\":"
+    ++#? pr
+    ++# ",\"days\":["
+    ++# (
+        days
+        |> arraym::fold
+            (\ acc d =>
+                join_step
+                    acc
+                    (
+                        "["
+                        ++# opt_text (ghcnd_reader::tmax_of d)
+                        ++# ","
+                        ++# opt_text (ghcnd_reader::tmin_of d)
+                        ++# ","
+                        ++# opt_text (ghcnd_reader::prcp_of d)
+                        ++# "]"
+                    )
+            )
+            ""
+    )
+    ++# "]}"
+
+:= text_step (acc : string) (piece : string) : string =
+    ? piece = "" ?> acc |? acc = "" ?> piece |: acc ++# "\n" ++# piece
+
+:= ghcnh_text (dir : string) (id : string) : string =
+    := years : array i32 = arraym::init (dyn 20i32) (\ k => 2001i32 + k)
+    years
+    |> arraym::fold \ acc y =>
+            text_step acc (file_system::read_text_or_empty (dir ++# "/GHCNh_" ++# id ++# "_" ++#? y ++# ".psv"))
+        ""
+
+///> rust
+///> typescript
+:# joined_year_files_start_with_the_header_and_skip_missing_years =
+    (text_step (text_step (text_step "" "") "H|a") "") |> _assert_eq "H|a"
+
+:= main () : i32 =
+    := c : i32 =
+        ?= (env::get_environment_variable "CITY" |> convert::try_convert : option i32) ?|
+        | Some k => k
+        | None => 0i32
+    := off = offset_at c
+    := era5_text = file_system::read_text_or_empty (env::get_environment_variable "ERA5")
+    := land_text = file_system::read_text_or_empty (env::get_environment_variable "ERA5LAND")
+    := hid = env::get_environment_variable "GHCNH_ID"
+    := did = env::get_environment_variable "DLY_ID"
+    := era5_t = day_builder::temp_days off (hourly_readers::csv_points 1i32 era5_text)
+    := era5_p = day_builder::utc_sum_days (hourly_readers::csv_points 8i32 era5_text)
+    := land_t = day_builder::temp_days off (hourly_readers::csv_points 1i32 land_text)
+    := ghcnh_t =
+        day_builder::temp_days off (
+            hourly_readers::psv_points (ghcnh_text (env::get_environment_variable "GHCNH_DIR") hid)
+        )
+    := dly = ? did = "" ?> "" |: file_system::read_text_or_empty (env::get_environment_variable "DLY")
+    := sources =
+        temp_source "era5" "city point (Open-Meteo era5)" era5_t
+        ++# ","
+        ++# sum_source "era5" "city point (Open-Meteo era5)" era5_p
+        ++# ","
+        ++# temp_source "era5-land" "centre 0.1 deg cell of the city block" land_t
+        ++# ","
+        ++# temp_source "ghcnh" ("v4 hourly station " ++# hid) ghcnh_t
+        ++# (? did = "" ?> "" |: "," ++# ghcnd_source did (ghcnd_reader::series_of dly))
+    console::write_line (
+        (
+            "{\"scheme\":\"nht-ws-beyond-series/1\",\"rule\":\"M2-v1: TMAX/TMIN on standard-local days at the "
+            ^^ "fixed offset, "
+        )
+        ++# (
+            "valid with >= 18 of 24 distinct hours (valid_22 = sensitivity); PRCP on UTC days, same validity; "
+            ^^ "GHCN-Daily "
+        )
+        ++# "as published (observer day)\",\"period\":\"2001-01-01..2020-12-31\",\"city\":\""
+        ++# station_emit::name_at c
+        ++# "\",\"offset_hours\":"
+        ++#? off
+        ++# ",\"sources\":["
+        ++# sources
+        ++# "]}"
+    )
+    0i32
+
+:= twenty_hours_at (i : i32) : day_builder::hourly_point = day_builder::point i 5.0
+
+///> rust
+///> typescript
+:# a_source_line_counts_valid_and_dropped_days_at_18_and_the_22_hour_sensitivity =
+    := pts : array day_builder::hourly_point = arraym::init (dyn 20i32) twenty_hours_at
+    := text = temp_source "x" "p" (day_builder::temp_days 0i32 pts)
+    (
+        sm'::contains "\"valid_18\":1," text,
+        sm'::contains "\"dropped_18\":7304," text,
+        sm'::contains "\"valid_22\":0," text
+    )
+    |> _assert_eq (true, true, true)

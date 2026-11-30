@@ -1,0 +1,129 @@
+///- --package .
+:# panchang_exact static =
+    :< testing
+
+:< sm'_operators
+:< astro
+:< jyotish
+:< spk_daf
+:< spk_file
+:< nodes
+
+:| limb =
+    | Tithi
+    | Nakshatra
+    | Yoga
+
+:! !! limb_end = { limb : limb; number : i32; at : f64 }
+
+:= span_of_limb (l : limb) : f64 =
+    ?= l ?|
+    | Tithi => 12.0
+    | Nakshatra => 360.0 / 27.0
+    | Yoga => 360.0 / 27.0
+
+:= sidereal_body (d : daf_bytes) (target : i32) (jd : f64) : option f64 =
+    := aya = true_ayanamsa_degrees (true_ayanamsa_at jd)
+    longitude_from_file d target jd |> optionm::map (\ (l : f64) => wrap (l - aya) 360.0)
+
+:= angle_of (d : daf_bytes) (l : limb) (jd : f64) : option f64 =
+    ?= l ?|
+    | Tithi =>
+        ?= longitude_from_file d 301i32 jd ?|
+        | Some m => longitude_from_file d 10i32 jd |> optionm::map (\ (s : f64) => wrap (m - s) 360.0)
+        | None => None
+    | Nakshatra => sidereal_body d 301i32 jd
+    | Yoga =>
+        ?= sidereal_body d 301i32 jd ?|
+        | Some m => sidereal_body d 10i32 jd |> optionm::map (\ (s : f64) => wrap (m + s) 360.0)
+        | None => None
+
+:= index_at (d : daf_bytes) (l : limb) (jd : f64) : option i32 =
+    angle_of d l jd |> optionm::map (\ (a : f64) => (conv (math::floor (a / span_of_limb l)) : i32))
+
+:~ ^ bisect_end (index : f64 -> option i32) (k : i32) (lo : f64) (hi : f64) (n : i32) : f64 =
+    ? n <= 0i32
+    ?> 0.5 * (lo + hi)
+    |:
+        := mid = 0.5 * (lo + hi)
+        ?= index mid ?|
+        | Some i => ? i = k ?> bisect_end index k mid hi (n - 1i32) |: bisect_end index k lo mid (n - 1i32)
+        | None => 0.5 * (lo + hi)
+
+:~ ^ step_until_change (index : f64 -> option i32) (k : i32) (t : f64) (left : i32) : option (f64 * f64) =
+    ? left <= 0i32
+    ?> None
+    |:
+        ?= index (t + 0.05) ?|
+        | Some i => ? i = k ?> step_until_change index k (t + 0.05) (left - 1i32) |: Some (t, t + 0.05)
+        | None => None
+
+:= next_end (d : daf_bytes) (l : limb) (jd : f64) : option limb_end =
+    := index = dyn (\ (t : f64) => index_at d l t)
+    ?= index jd ?|
+    | Some k =>
+        ?= step_until_change index k jd (dyn 60i32) ?|
+        | Some (lo, hi) => Some (limb_end { limb = l; number = k + 1i32; at = bisect_end index k lo hi (dyn 20i32) })
+        | None => None
+    | None => None
+
+:= end_number ((limb_end e) : limb_end) : i32 = e::number
+
+:= end_at ((limb_end e) : limb_end) : f64 = e::at
+
+:= ends_at (d : daf_bytes) (l : limb) (jd0 : f64) (dt : f64) (number : i32) (at : f64) : bool =
+    ?= next_end d l (jd0 + dt) ?|
+    | Some e => end_number e = number && abs (end_at e - dt - at) < 0.00002
+    | None => !-
+
+:= end_gap (d : daf_bytes) (l : limb) (jd0 : f64) (dt : f64) (number : i32) (at : f64) : f64 =
+    ?= next_end d l (jd0 + dt) ?|
+    | Some e => ? end_number e = number ?> abs (end_at e - dt - at) * 86400.0 |: 1000000000.0
+    | None => 1000000000.0
+
+:= row_holds (d : daf_bytes) (jd0 : f64) (dt : f64) (t : i32 * f64) (n : i32 * f64) (y : i32 * f64) : bool =
+    := tn, ta = t
+    := nn, na = n
+    := yn, ya = y
+    ends_at d Tithi jd0 dt tn ta && ends_at d Nakshatra jd0 dt nn na && ends_at d Yoga jd0 dt yn ya
+
+:= rows_2026 (d : daf_bytes) : bool * bool =
+    := dt = 0.0007964331761513772
+    := a = row_holds d 2461345.2708333335 dt (22i32, 2461345.890406915) (7i32, 2461345.5068643233)
+    := b = row_holds d 2461389.2708333335 0.0007963312116615445 (6i32, 2461390.159657264) (23i32, 2461389.7661069976)
+    a (22i32, 2461345.8815678805), b (14i32, 2461389.838884904)
+
+:= rows_2027 (d : daf_bytes) : bool * bool * bool =
+    := dt = 0.0007962962962962962
+    := c = row_holds d 2461419.2708333335 dt (6i32, 2461419.853532659) (26i32, 2461420.2423896864)
+    := e = row_holds d 2461485.2708333335 dt (14i32, 2461486.0361254653) (11i32, 2461486.1924278103)
+    := f = row_holds d 2461577.2708333335 dt (17i32, 2461577.7122798823) (20i32, 2461577.4820785457)
+    c (19i32, 2461419.994756234), e (9i32, 2461485.978383152), f (25i32, 2461577.5985380737)
+
+///> rust
+:# a_bare_instant_is_not_a_limb_end fails "(limb_end : *)" =
+    end_at 2461345.5 |> ignore
+
+///> rust
+:# the_limb_spans_divide_the_circle_into_thirty_tithis_and_twenty_seven_nakshatras_and_yogas =
+    := close = \ (count : f64) (l : limb) => abs (360.0 / span_of_limb l - count) < 0.000000001
+    (close 30.0 Tithi, close 27.0 Nakshatra, close 27.0 Yoga) |> _assert_eq (!+, !+, !+)
+
+:! !! limb_set = { limb : limb; numbers : list i32 }
+
+:~ ^ count_down (k : i32) (acc : list i32) : list i32 = ? k <= 0i32 ?> acc |: count_down (k - 1i32) (k :: acc)
+
+:= limb_count (l : limb) : i32 =
+    ?= l ?|
+    | Tithi => 30i32
+    | Nakshatra => 27i32
+    | Yoga => 27i32
+
+:= year_only_set (l : limb) : limb_set = limb_set { limb = l; numbers = count_down (limb_count l) [] }
+
+:= numbers_in ((limb_set s) : limb_set) : list i32 = s::numbers
+
+///> rust
+:# a_year_only_birth_admits_every_tithi_nakshatra_and_yoga =
+    := sizes = [ Tithi; Nakshatra; Yoga ] |> listm::map (\ (l : limb) => listm::length (numbers_in (year_only_set l)))
+    sizes |> _assert_eq [ 30i32; 27i32; 27i32 ]

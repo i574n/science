@@ -1,0 +1,105 @@
+///- --package .
+:# birth_record static =
+    :< testing
+
+:< sm'_operators
+
+:| calendar_model =
+    | Gregorian
+    | Julian
+
+:= gregorian_midnight (y : i32) (m : i32) (d : i32) : f64 =
+    := a = (m - 14i32) / 12i32
+    := first = (1461i32 * (y + 4800i32 + a)) / 4i32
+    := second = (367i32 * (m - 2i32 - 12i32 * a)) / 12i32
+    := third = (3i32 * ((y + 4900i32 + a) / 100i32)) / 4i32
+    (conv (first + second - third + d - 32075i32) : f64) - 0.5
+
+:= julian_calendar_midnight (y : i32) (m : i32) (d : i32) : f64 =
+    := first = 367i32 * y
+    := second = (7i32 * (y + 5001i32 + (m - 9i32) / 7i32)) / 4i32
+    := third = (275i32 * m) / 9i32
+    (conv (first - second + third + d + 1729777i32) : f64) - 0.5
+
+:= midnight_in (c : calendar_model) (y : i32) (m : i32) (d : i32) : f64 =
+    ?= c ?|
+    | Gregorian => gregorian_midnight y m d
+    | Julian => julian_calendar_midnight y m d
+
+:= calendar_of_wikidata (item : string) : option calendar_model =
+    ? item = "Q1985727" ?> Some Gregorian |? item = "Q1985786" ?> Some Julian |: None
+
+:| ephemeris =
+    | De440s
+    | De440
+    | De441
+
+:= ephemeris_span (e : ephemeris) : f64 * f64 =
+    ?= e ?|
+    | De440s => 2396752.5, 2506352.5
+    | De440 => 2287184.5, 2688976.5
+    | De441 => (0.0 - 3100015.5), 8000016.5
+
+:| reach =
+    | Inside : ephemeris
+    | Outside : ephemeris
+
+:= reach_of (e : ephemeris) (first : f64) (last : f64) : reach =
+    := lo, hi = ephemeris_span e
+    ? first >= lo && last <= hi ?> Inside e |: Outside e
+
+:= pick_covering (first : f64) (last : f64) (found : option ephemeris) (e : ephemeris) : option ephemeris =
+    ?= found ?|
+    | Some _ => found
+    | None =>
+        ?= reach_of e first last ?|
+        | Inside x => Some x
+        | Outside _ => None
+
+:= smallest_covering (first : f64) (last : f64) : option ephemeris =
+    [ De440s; De440; De441 ] |> listm::fold (pick_covering first last) None
+
+:= ephemeris_rank (e : ephemeris) : i32 =
+    ?= e ?|
+    | De440s => 1i32
+    | De440 => 2i32
+    | De441 => 3i32
+
+:| date_flag =
+    | Clean
+    | SameDateAsSpouse
+    | SameBirthdayAsSpouse
+
+:= date_flag_of ((yb, mb, db) : i32 * i32 * i32) ((yg, mg, dg) : i32 * i32 * i32) : date_flag =
+    ? yb = yg && mb = mg && db = dg ?> SameDateAsSpouse |? mb = mg && db = dg ?> SameBirthdayAsSpouse |: Clean
+
+:= flag_rank (f : date_flag) : i32 =
+    ?= f ?|
+    | Clean => 0i32
+    | SameDateAsSpouse => 2i32
+    | SameBirthdayAsSpouse => 1i32
+
+///> rust
+///> gleam
+:# the_julian_calendar_runs_ten_days_behind_in_1582_and_thirteen_in_1917 =
+    (midnight_in Julian 1582i32 10i32 4i32 + 1.0 - midnight_in Gregorian 1582i32 10i32 15i32, midnight_in Julian 1917i32 10i32 25i32 - midnight_in Gregorian 1917i32 11i32 7i32, midnight_in Gregorian 2000i32 1i32 1i32, calendar_of_wikidata "Q1985786" |> optionm::map (\ (c : calendar_model) => midnight_in c 1917i32 10i32 25i32 - gregorian_midnight 1917i32 10i32 25i32))
+    |> _assert_eq (0.0, 0.0, 2451544.5, Some 13.0)
+
+///> rust
+///> gleam
+:# a_birth_before_1850_is_outside_the_short_ephemeris_and_needs_the_long_one =
+    := spring_1848 = gregorian_midnight 1848i32 4i32 19i32
+    := year_1900 = gregorian_midnight 1900i32 1i32 1i32
+    := year_1400 = gregorian_midnight 1400i32 6i32 1i32
+    (smallest_covering year_1900 (year_1900 + 2.0) |> optionm::map ephemeris_rank, smallest_covering spring_1848 (spring_1848 + 2.0) |> optionm::map ephemeris_rank, smallest_covering year_1400 (year_1400 + 2.0) |> optionm::map ephemeris_rank, smallest_covering 9000000.0 9000002.0 |> optionm::map ephemeris_rank)
+    |> _assert_eq (Some 1i32, Some 2i32, Some 3i32, None)
+
+///> rust
+///> gleam
+:# a_spouse_with_the_same_full_date_is_flagged_apart_from_a_shared_birthday =
+    (flag_rank (date_flag_of (1900i32, 5i32, 3i32) (1900i32, 5i32, 3i32)), flag_rank (date_flag_of (1900i32, 5i32, 3i32) (1903i32, 5i32, 3i32)), flag_rank (date_flag_of (1900i32, 5i32, 3i32) (1900i32, 5i32, 4i32)))
+    |> _assert_eq (2i32, 1i32, 0i32)
+
+///> rust
+:# a_calendar_is_not_an_ephemeris fails "Unification" =
+    ephemeris_span Julian |> ignore

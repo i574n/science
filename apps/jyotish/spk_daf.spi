@@ -1,0 +1,136 @@
+///- --package .
+:# spk_daf static =
+    :< testing
+
+:< sm'_operators
+:< spk_cheb
+
+:! !! daf_bytes = array u8
+
+:== segment_summary = { target : i32; center : i32; kind : i32; first : i32; last : i32 }
+
+:~ ^ pow2 (e : i32) (acc : f64) : f64 =
+    ? e > 0i32 ?> pow2 (e - 1i32) (acc * 2.0) |? e < 0i32 ?> pow2 (e + 1i32) (acc * 0.5) |: acc
+
+:= f64_of_bits (b : u64) : f64 =
+    := sign = (b >>> 63) &&& 1u64
+    := exponent : i32 = conv ((b >>> 52) &&& 2047u64)
+    := mantissa = b &&& 4503599627370495u64
+    ? exponent = 0i32 && mantissa = 0u64
+    ?> 0.0
+    |:
+        := m : f64 = conv mantissa
+        := magnitude = pow2 (exponent - 1075i32) (4503599627370496.0 + m)
+        ? sign = 1u64 ?> 0.0 - magnitude |: magnitude
+
+:= daf_of (bytes : array u8) : option daf_bytes =
+    ? length bytes >= 3072i32 && index bytes 0i32 = 68u8 && index bytes 1i32 = 65u8 && index bytes 2i32 = 70u8
+    ?> Some (daf_bytes bytes)
+    |: None
+
+:= le_i32 ((daf_bytes b) : daf_bytes) (at : i32) : i32 =
+    := byte = \ (k : i32) => (conv (index b (at + k)) : i32)
+    byte 0i32 + 256i32 * byte 1i32 + 65536i32 * byte 2i32 + 16777216i32 * byte 3i32
+
+:= word ((daf_bytes b) : daf_bytes) (address : i32) : f64 = f64_of_bits (bytes::le_word b ((address - 1i32) * 8i32))
+
+:= first_summary_record (d : daf_bytes) : i32 = le_i32 d 76i32
+
+:= summary_at (d : daf_bytes) (record : i32) (k : i32) : segment_summary =
+    := base = (record - 1i32) * 1024i32 + 24i32 + k * 40i32
+    {
+        target = le_i32 d (base + 16i32)
+        center = le_i32 d (base + 20i32)
+        kind = le_i32 d (base + 28i32)
+        first = le_i32 d (base + 32i32)
+        last = le_i32 d (base + 36i32)
+    }
+
+:= summary_count (d : daf_bytes) (record : i32) : i32 = conv (word d ((record - 1i32) * 128i32 + 3i32))
+
+:~ ^ find_summary
+    (d : daf_bytes) (record : i32) (k : i32) (n : i32) (target : i32) (center : i32)
+    : option segment_summary
+    =
+    ? k >= n
+    ?> None
+    |:
+        := s = summary_at d record k
+        ? s::target = target && s::center = center ?> Some s |: find_summary d record (k + 1i32) n target center
+
+:~ ^ words_from (d : daf_bytes) (address : i32) (count : i32) : list f64 =
+    ? count <= 0i32 ?> [] |: word d address :: words_from d (address + 1i32) (count - 1i32)
+
+:= record_at (d : daf_bytes) (s : segment_summary) (seconds : f64) : option spk_record =
+    := init = word d (s::last - 3i32)
+    := intlen = word d (s::last - 2i32)
+    := rsize : i32 = conv (word d (s::last - 1i32))
+    := count : i32 = conv (word d s::last)
+    := raw : i32 = conv ((seconds - init) / intlen)
+    := idx = ? raw < 0i32 ?> 0i32 |? raw >= count ?> count - 1i32 |: raw
+    := start = s::first + idx * rsize
+    := n = (rsize - 2i32) / 3i32
+    spk_record_of s::target s::center (word d start) (word d (start + 1i32))
+        (words_from d (start + 2i32) n) (words_from d (start + 2i32 + n) n) (words_from d (start + 2i32 + 2i32 * n) n)
+
+:= position_of (d : daf_bytes) (target : i32) (center : i32) (seconds : f64) : option (f64 * f64 * f64) =
+    := record = first_summary_record d
+    ?= find_summary d record 0i32 (summary_count d record) target center ?|
+    | Some s => record_at d s seconds |> optionm::map (\ (r : spk_record) => position r seconds)
+    | None => None
+
+:= put_u64 (out : array u8) (at : i32) (x : u64) : () = bytes::copy_into out at (bytes::le_u64 x)
+
+:= pack (lo : i32) (hi : i32) : u64 = (conv lo : u64) ||| ((conv hi : u64) <<< 32)
+
+:= fixture () : array u8 =
+    := out = bytes::repeated 3072i32 0u8
+    bytes::copy_into out 0i32 (bytes::utf8 "DAF/SPK ")
+    put_u64 out 8i32 (pack 2i32 6i32)
+    put_u64 out 72i32 (pack 0i32 2i32)
+    put_u64 out 1024i32 0u64
+    put_u64 out 1032i32 0u64
+    put_u64 out 1040i32 4607182418800017408u64
+    put_u64 out 1064i32 (pack 301i32 3i32)
+    put_u64 out 1072i32 (pack 1i32 2i32)
+    put_u64 out 1080i32 (pack 257i32 268i32)
+    put_u64 out 2048i32 0u64
+    put_u64 out 2056i32 4625196817309499392u64
+    put_u64 out 2064i32 4607182418800017408u64
+    put_u64 out 2072i32 4611686018427387904u64
+    put_u64 out 2080i32 4613937818241073152u64
+    put_u64 out 2088i32 4616189618054758400u64
+    put_u64 out 2096i32 4617315517961601024u64
+    put_u64 out 2104i32 4618441417868443648u64
+    put_u64 out 2112i32 0u64
+    put_u64 out 2120i32 4629700416936869888u64
+    put_u64 out 2128i32 4620693217682128896u64
+    put_u64 out 2136i32 4607182418800017408u64
+    out
+
+///> rust
+:# ieee_bits_decode_to_the_exact_doubles =
+    (
+        f64_of_bits 4607182418800017408u64,
+        f64_of_bits 4611686018427387904u64,
+        f64_of_bits 13830554455654793216u64,
+        f64_of_bits 4625196817309499392u64,
+        f64_of_bits 0u64
+    )
+    |> _assert_eq (1.0, 2.0, 0.0 - 1.0, 16.0, 0.0)
+
+///> rust
+:# a_synthetic_daf_yields_its_segment_and_a_linear_position =
+    ?= daf_of (fixture ()) ?|
+    | Some d =>
+        (summary_count d (first_summary_record d), position_of d 301i32 3i32 8.0, position_of d 10i32 0i32 8.0)
+        |> _assert_eq (1i32, Some (2.0, 5.0, 8.0), None)
+    | None => failwith "the fixture is a DAF"
+
+///> rust
+:# bytes_without_the_daf_tag_are_refused =
+    (daf_of (bytes::repeated 3072i32 0u8) |> optionm::map (\ (_ : daf_bytes) => 1i32)) |> _assert_eq None
+
+///> rust
+:# a_raw_byte_array_is_not_a_daf fails "(daf_bytes : *)" =
+    first_summary_record (bytes::repeated 3072i32 0u8) |> ignore

@@ -1,0 +1,157 @@
+///- --package .
+:# place static =
+    :< testing
+
+:< sm'_operators
+
+:! !! geonames_id = i32
+
+:! !! latitude = f64
+
+:! !! longitude = f64
+
+:! !! metres = f64
+
+:! !! timezone_id = string
+
+:! !! utc_offset = i32
+
+:! !! place =
+    {
+        id : geonames_id
+        name : string
+        lat : latitude
+        lon : longitude
+        elevation : metres
+        zone : timezone_id
+        offset : utc_offset
+    }
+
+:= geonames_id_of (n : i32) : option geonames_id = ? n > 0i32 ?> Some (geonames_id n) |: None
+
+:= latitude_of (x : f64) : option latitude = ? x >= -90.0 && x <= 90.0 ?> Some (latitude x) |: None
+
+:= longitude_of (x : f64) : option longitude = ? x >= -180.0 && x <= 180.0 ?> Some (longitude x) |: None
+
+:= metres_of (x : f64) : option metres = ? x > -500.0 && x < 9000.0 ?> Some (metres x) |: None
+
+:= utc_offset_of (h : i32) : option utc_offset = ? h >= -12i32 && h <= 14i32 ?> Some (utc_offset h) |: None
+
+:= iana_areas () : list string =
+    [ "Africa/"; "America/"; "Antarctica/"; "Asia/"; "Atlantic/"; "Australia/"; "Europe/"; "Indian/" ]
+    |> listm::append [ "Pacific/"; "Etc/" ]
+
+:= under_area (s : string) (ok : bool) (area : string) : bool =
+    := total : i32 = sm'::length s
+    := prefix : i32 = sm'::length area
+    ok || (sm'::starts_with area s && total > prefix)
+
+:= timezone_of (s : string) : option timezone_id =
+    := shaped = iana_areas () |> listm::fold (under_area s) !-
+    ? shaped ?> Some (timezone_id s) |: None
+
+:= mint
+    (i : geonames_id) (name : string) (a : latitude) (o : longitude) (e : metres) (h : utc_offset) (z : timezone_id)
+    : place
+    =
+    place { id = i; name = name; lat = a; lon = o; elevation = e; zone = z; offset = h }
+
+:= place_of
+    (id : i32) (name : string) (lat : f64) (lon : f64) (elevation : f64) (zone : string) (offset : i32)
+    : option place
+    =
+    ?= geonames_id_of id ?|
+    | Some i =>
+        ?= latitude_of lat ?|
+        | Some a =>
+            ?= longitude_of lon ?|
+            | Some o =>
+                ?= metres_of elevation ?|
+                | Some e =>
+                    ?= utc_offset_of offset ?|
+                    | Some h => timezone_of zone |> optionm::map (mint i name a o e h)
+                    | None => None
+                | None => None
+            | None => None
+        | None => None
+    | None => None
+
+:= id_value ((geonames_id n) : geonames_id) : i32 = n
+
+:= degrees_lat ((latitude x) : latitude) : f64 = x
+
+:= degrees_lon ((longitude x) : longitude) : f64 = x
+
+:= metres_value ((metres x) : metres) : f64 = x
+
+:= timezone_text ((timezone_id z) : timezone_id) : string = z
+
+:= offset_hours ((utc_offset h) : utc_offset) : i32 = h
+
+:= place_geonames ((place p) : place) : i32 = id_value p::id
+
+:= place_name ((place p) : place) : string = p::name
+
+:= place_latitude ((place p) : place) : f64 = degrees_lat p::lat
+
+:= place_longitude ((place p) : place) : f64 = degrees_lon p::lon
+
+:= place_elevation ((place p) : place) : f64 = metres_value p::elevation
+
+:= place_timezone ((place p) : place) : string = timezone_text p::zone
+
+:= place_offset ((place p) : place) : i32 = offset_hours p::offset
+
+:= keep_some (acc : list place) (o : option place) : list place =
+    ?= o ?|
+    | Some p => p :: acc
+    | None => acc
+
+:= known_places () : list place =
+    [
+        place_of 1850147i32 "tokyo" 35.68 139.69 44.0 "Asia/Tokyo" 9i32
+        place_of 2267057i32 "lisbon" 38.72 (-9.14) 68.0 "Europe/Lisbon" 0i32
+        place_of 1835848i32 "seoul" 37.57 126.98 38.0 "Asia/Seoul" 9i32
+        place_of 5128581i32 "new-york" 40.71 (-74.01) 57.0 "America/New_York" (-5i32)
+        place_of 3448439i32 "sao-paulo" (-23.55) (-46.63) 769.0 "America/Sao_Paulo" (-3i32)
+    ]
+    |> listm::fold keep_some []
+
+:~ ^ nth_place (ps : list place) (k : i32) : option place =
+    ?= ps ?|
+    | p :: rest => ? k <= 0i32 ?> Some p |: nth_place rest (k - 1i32)
+    | [] => None
+
+:= place_at (i : i32) : option place = nth_place (known_places ()) i
+
+///> rust
+:# the_five_charted_cities_mint_as_places_in_order =
+    known_places () |> listm::map place_name |> _assert_eq [ "sao-paulo"; "new-york"; "seoul"; "lisbon"; "tokyo" ]
+
+///> rust
+:# each_part_is_refused_out_of_range =
+    (
+        place_of 0i32 "x" 0.0 0.0 0.0 "Etc/UTC" 0i32 |> optionm::map place_name,
+        place_of 1i32 "x" 91.0 0.0 0.0 "Etc/UTC" 0i32 |> optionm::map place_name,
+        place_of 1i32 "x" 0.0 181.0 0.0 "Etc/UTC" 0i32 |> optionm::map place_name,
+        place_of 1i32 "x" 0.0 0.0 9500.0 "Etc/UTC" 0i32 |> optionm::map place_name,
+        place_of 1i32 "x" 0.0 0.0 0.0 "Mars/Olympus" 0i32 |> optionm::map place_name,
+        place_of 1i32 "x" 0.0 0.0 0.0 "Asia/" 0i32 |> optionm::map place_name,
+        place_of 1i32 "x" 0.0 0.0 0.0 "Etc/UTC" 15i32 |> optionm::map place_name,
+        place_of 1i32 "x" 0.0 0.0 0.0 "Etc/UTC" 0i32 |> optionm::map place_name
+    )
+    |> _assert_eq (None, None, None, None, None, None, None, Some "x")
+
+///> rust
+:# the_tokyo_record_reads_back_its_typed_parts =
+    := got =
+        ?= place_of 1850147i32 "tokyo" 35.68 139.69 44.0 "Asia/Tokyo" 9i32 ?|
+        | Some p =>
+            := where = place_geonames p, place_latitude p, place_longitude p, place_elevation p
+            where, place_timezone p, place_offset p
+        | None => (0i32, 0.0, 0.0, 0.0), "", 0i32
+    got |> _assert_eq ((1850147i32, 35.68, 139.69, 44.0), "Asia/Tokyo", 9i32)
+
+///> rust
+:# a_bare_string_is_not_a_timezone fails "(timezone_id : *)" =
+    timezone_text "Asia/Tokyo" |> ignore

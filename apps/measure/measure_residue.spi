@@ -1,0 +1,26 @@
+///- --package .
+:# measure_residue static =
+    :< testing
+
+:< measure
+
+:~ raw_velocity (v0 : f64) (f : f64) (m : f64) (t : f64) : f64 = v0 + f / m * t
+
+:~ dimensioned_velocity (v0 : f64) (f : f64) (m : f64) (t : f64) : f64 =
+    := acceleration : dimension::dimension 1 0 -2 0 = dimension::divided (dimension::newtons f) (dimension::kilograms m)
+    := dv : dimension::dimension 1 0 -1 0 = dimension::times acceleration (dimension::seconds t)
+    dimension::plus (dimension::metres_per_second v0) dv |> dimension::value_of
+
+:~ typed_radians (x : f64) : f64 = radians_value (to_radians (in_degrees x))
+
+:~ raw_radians (x : f64) : f64 = x * pi / 180.0
+
+///> rust
+:# typed_and_raw_paths_agree =
+    (dimensioned_velocity 0.6f64 -0.04f64 0.1f64 1f64, typed_radians 30f64)
+    |> _assert_eq (raw_velocity 0.6f64 -0.04f64 0.1f64 1f64, raw_radians 30f64)
+
+:= main () : i32 =
+    := x = env::get_environment_variable "MEASURE_INPUT" |> convert::parse_f64 |> optionm'::default_value 1.0
+    := same = dimensioned_velocity x x x x = raw_velocity x x x x && typed_radians x = raw_radians x
+    ? same ?> 0 |: 1

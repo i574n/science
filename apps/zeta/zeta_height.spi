@@ -1,0 +1,140 @@
+///- --package .
+:# zeta_height static =
+    :< testing
+
+:< sm'_operators
+:< zeta
+:< identity_sidecar
+
+:= gram_index_near (t : f64) : i32 =
+    := x = t / two_pi ()
+    (conv (x * log (x / exp 1.0)) : i32) - 10i32
+
+:= certified_height (t : f64) : option critical_line_certificate =
+    := point = good_point_above (gram_index_near t) t
+    := blocks = (conv (turing_blocks_needed (gram_point (gram_index_of point))) : i32) + 2i32
+    certify_critical_line point blocks
+
+///> rust
+:# the_height_report_reproduces_the_100000_certificate =
+    ?= certified_height 100000.0 ?|
+    | Some c =>
+        := count = certificate_zeros c
+        (count >= 138069i32 && count <= 138080i32, certificate_height c >= 100000.0) |> _assert_eq (!+, !+)
+    | None => failwith "the count past 100000 is certified"
+
+:= range_point (t : f64) : good_gram_point = good_point_above (gram_index_near t) t
+
+:= range_changes (from : f64) (until : f64) : option (i32 * i32 * i32) =
+    := start = range_point from
+    := a = gram_index_of start
+    progress_from_checkpoint a 0i32
+    |> optionm::map (\ (p : count_progress) =>
+        := q = advance_to p (range_point until)
+        a, progress_index q, progress_lower q)
+
+:= range_line ((a, b, c) : i32 * i32 * i32) : string =
+    "zeta_range from_index=" ++# sm'::show a ++# " to_index=" ++# sm'::show b ++# " sign_changes=" ++# sm'::show c
+
+///> rust
+:# disjoint_ranges_add_up_to_the_sequential_count =
+    := low = dyn 653.0
+    := high = dyn 2000.0
+    ?= progress_start () ?|
+    | Some start =>
+        := first = advance_to start (range_point low)
+        := whole = advance_to first (range_point high)
+        := shard = range_changes low high
+        (shard |> optionm::map (\ ((a, b, c) : i32 * i32 * i32) => a = progress_index first && b = progress_index whole && progress_lower first + c = progress_lower whole), shard |> optionm::map (\ ((_, _, c) : i32 * i32 * i32) => c > 0i32))
+        |> _assert_eq (Some !+, Some !+)
+    | None => failwith "gram point -1 is good"
+
+:= stage_line (c : critical_line_certificate) : string =
+    "zeta_height zeros="
+    ++# sm'::show (certificate_zeros c)
+    ++# " gram_height="
+    ++# sm'::format_fixed 3i32 (certificate_height c)
+    ++# " every_zero_up_to_gram_height_on_the_critical_line=true"
+
+:= checkpoint_text (p : count_progress) : string = sm'::show (progress_index p) ++# " " ++# sm'::show (progress_lower p)
+
+:= whole_number (text : string) : option i32 =
+    ?= convert::parse_f64 (sm'::trim text) ?|
+    | Some x =>
+        := n : i32 = conv x
+        Some n
+    | None => None
+
+:= checkpoint_of (text : string) : option count_progress =
+    := t = sm'::trim text
+    := at : i32 = sm'::index_of " " t
+    ? at <= 0i32
+    ?> None
+    |:
+        := rest = sm'::substring (at + 1i32) ((sm'::length t : i32) - at - 1i32) t
+        ?= whole_number (sm'::substring 0i32 at t), whole_number rest ?|
+        | Some n, Some lower => progress_from_checkpoint n lower
+        | _ => None
+
+:~ stage_point (p : count_progress) (t : f64) : good_gram_point =
+    := near = gram_index_near t
+    good_point_above (? near > progress_index p ?> near |: progress_index p) t
+
+:~ ^ run_stages (p : count_progress) (k : i32) (top : f64) (step : f64) (path : string) : i32 =
+    := t0 = step * (conv k : f64)
+    := t = ? t0 > top ?> top |: t0
+    := point = stage_point p t
+    := advanced = advance_to p point
+    := blocks = (conv (turing_blocks_needed (gram_point (gram_index_of point))) : i32) + 2i32
+    ?= certify_from advanced blocks ?|
+    | Some c =>
+        console::write_line (stage_line c)
+        ? path = "" ?> () |: file_system::write_all_text path (checkpoint_text advanced)
+        ? t >= top ?> 0i32 |: run_stages advanced (k + 1i32) top step path
+    | None =>
+        console::write_line ("zeta_height not certified at " ++# sm'::format_fixed 3i32 t)
+        1i32
+
+:= run_sequential (top : f64) (step : f64) (path : string) : i32 =
+    := resumed = ? path = "" ?> None |: checkpoint_of (file_system::read_text_or_empty path)
+    := start = ?= resumed ?| | Some p => Some p | None => progress_start ()
+    ?= start ?|
+    | Some p =>
+        := first : i32 = conv (gram_point (progress_index p) / step)
+        run_stages p (first + 1i32) top step path
+    | None =>
+        console::write_line "zeta_height has no start: gram point -1 is not good"
+        1i32
+
+:= run_range (from : f64) (top : f64) : i32 =
+    ?= range_changes from top ?|
+    | Some r =>
+        console::write_line (range_line r)
+        0i32
+    | None =>
+        console::write_line "zeta_range has no good start above the given height"
+        1i32
+
+:= main () : i32 =
+    console::write_line (version_line "zeta_height")
+    := top = env::get_environment_variable "ZETA_HEIGHT" |> convert::parse_f64 |> optionm'::default_value 100000.0
+    := step = env::get_environment_variable "ZETA_STEP" |> convert::parse_f64 |> optionm'::default_value top
+    := path = env::get_environment_variable "ZETA_CHECKPOINT"
+    ?= env::get_environment_variable "ZETA_FROM" |> convert::parse_f64 ?|
+    | Some f => run_range f top
+    | None => run_sequential top step path
+
+///> rust
+:# a_checkpoint_round_trips_through_its_text_and_refuses_garbage =
+    ?= progress_start () ?|
+    | Some start =>
+        := first = advance_to start (good_point_above 370i32 653.0)
+        := text = checkpoint_text first
+        (
+            checkpoint_of text |> optionm::map checkpoint_text,
+            checkpoint_of "x y",
+            checkpoint_of "",
+            checkpoint_of "abc"
+        )
+        |> _assert_eq (Some text, None, None, None)
+    | None => failwith "gram point -1 is good"

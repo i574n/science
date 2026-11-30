@@ -1,0 +1,61 @@
+///- --package .
+:# dragon_cli static =
+    :< testing
+
+:< sm'_operators
+:< measure
+:< dragon_kml
+:< dragon_lines
+:< identity_sidecar
+
+:= snap_named (word : string) : option snap =
+    ? word = "rotation" ?> Some ByRotation |: (? word = "vertex" ?> Some ByVertex |: None)
+
+:| outcome =
+    | Patched : string
+    | UnknownSnap : string
+    | NotFound : string * string
+
+:= patched_with (kml : string) (line : string) (point : string) (word : string) : outcome =
+    ?= snap_named word ?|
+    | None => UnknownSnap word
+    | Some how =>
+        ?= line_through_point kml line point how ?|
+        | Some out => Patched out
+        | None => NotFound (line, point)
+
+///> rust
+:# the_snap_word_names_the_strategy =
+    (snap_named "rotation", snap_named "vertex", snap_named "rotate_z")
+    |> _assert_eq (Some ByRotation, Some ByVertex, None)
+
+///> rust
+:# the_cli_reports_each_outcome =
+    ?= patched_with (sample_kml ()) "dragon->817" "zurich" "rotation" ?|
+    | Patched out => ((sm'::length out : i32) > 0i32) |> _assert_eq !+
+    | _ => failwith "the sample patches"
+    ?= patched_with (sample_kml ()) "dragon->817" "zurich" "sideways" ?|
+    | UnknownSnap w => w |> _assert_eq "sideways"
+    | _ => failwith "an unknown snap word is reported"
+    ?= patched_with (sample_kml ()) "nowhere" "zurich" "rotation" ?|
+    | NotFound (l, _) => l |> _assert_eq "nowhere"
+    | _ => failwith "a missing line is reported"
+
+:= main () : i32 =
+    console::write_line (version_line "dragon")
+    := input = env::get_environment_variable "DRAGON_INPUT"
+    := output = env::get_environment_variable "DRAGON_OUTPUT"
+    := line = env::get_environment_variable "DRAGON_LINE"
+    := point = env::get_environment_variable "DRAGON_POINT"
+    := word = env::get_environment_variable "DRAGON_SNAP"
+    ?= patched_with (file_system::read_all_text input) line point word ?|
+    | Patched out =>
+        file_system::write_all_text output out
+        console::write_line ("dragon wrote " ++# output)
+        0i32
+    | UnknownSnap w =>
+        console::write_line ("dragon: DRAGON_SNAP is rotation or vertex, not " ++# w)
+        2i32
+    | NotFound (l, p) =>
+        console::write_line ("dragon: no line " ++# l ++# " or no point " ++# p ++# " in " ++# input)
+        1i32

@@ -1,0 +1,100 @@
+///- --package .
+:# varga_check static =
+    :< testing
+
+:< sm'_operators
+:< jyotish
+:< chart
+:< vargas
+
+:! !! varga_oracle_row = { longitude : sidereal_longitude; expected : list i32 }
+
+:= field (f : array string) (i : i32) : string = ? i >= 0i32 && i < (am'::length f : i32) ?> am'::index i f |: ""
+
+:= int_of (text : string) : option i32 = sm'::trim text |> convert::try_convert
+
+:= float_of (text : string) : option f64 = sm'::trim text |> convert::try_convert
+
+:= oracle_vargas () : list varga =
+    [
+        Hora
+        Drekkana
+        Chaturthamsa
+        Saptamsa
+        Navamsa
+        Dasamsa
+        Dwadasamsa
+        Shodasamsa
+        Vimsamsa
+        Chaturvimsamsa
+        Bhamsa
+        Trimsamsa
+        Khavedamsa
+        Akshavedamsa
+        Shashtiamsa
+    ]
+
+:= keep_sign (acc : list i32) (o : option i32) : list i32 =
+    ?= o ?|
+    | Some v => ? v >= 0i32 && v < 12i32 ?> (v + 1i32) :: acc |: acc
+    | None => acc
+
+:~ ^ signs_from (f : array string) (i : i32) (n : i32) (acc : list i32) : list i32 =
+    ? i >= n ?> listm::rev acc |: signs_from f (i + 1i32) n (keep_sign acc (int_of (field f i)))
+
+:= varga_row_of (line : string) : option varga_oracle_row =
+    := f : array string = sm'::split " " (sm'::trim line) |> array
+    := expected = signs_from f 2i32 17i32 []
+    ? field f 0i32 = "V" && listm::length expected = 15i32
+    ?>
+        float_of (field f 1i32)
+        |> optionm::map (\ (d : f64) => varga_oracle_row { longitude = sidereal_longitude d; expected = expected })
+    |: None
+
+:= ours (s : sidereal_longitude) : list i32 =
+    rashi_number (rashi_in (hora_of UmaShambuParivritti s)) :: (dyn (oracle_vargas ()) |> listm::map (\ (v : varga) => rashi_number (rashi_in (varga_of v s))))
+
+:= with_hora_twice (expected : list i32) : list i32 =
+    ?= expected ?|
+    | x :: _ => x :: expected
+    | [] => expected
+
+:~ ^ mismatches (a : list i32) (b : list i32) : list i32 =
+    ?= a ?|
+    | x :: xs =>
+        ?= b ?|
+        | y :: ys => (? x <> y ?> 1i32 |: 0i32) :: mismatches xs ys
+        | [] => []
+    | [] => []
+
+:~ ^ add_counts (a : list i32) (b : list i32) : list i32 =
+    ?= a ?|
+    | x :: xs =>
+        ?= b ?|
+        | y :: ys => (x + y) :: add_counts xs ys
+        | [] => []
+    | [] => []
+
+:= varga_tally (acc : list i32) ((varga_oracle_row r) : varga_oracle_row) : list i32 =
+    add_counts acc (mismatches (ours r::longitude) (with_hora_twice r::expected))
+
+:= varga_names () : list string =
+    [ "d2_uma"; "d2";"d3"; "d4"; "d7"; "d9"; "d10"; "d12"; "d16"; "d20"; "d24"; "d27"; "d30"; "d40"; "d45"; "d60" ]
+
+:~ ^ report (ns : list string) (cs : list i32) (acc : string) : string =
+    ?= ns ?|
+    | n :: rest =>
+        ?= cs ?|
+        | c :: more => report rest more (acc ++# " " ++# n ++# "=" ++#? c)
+        | [] => acc
+    | [] => acc
+
+:= main () : i32 =
+    := text = file_system::read_all_text (env::get_environment_variable "ORACLE")
+    := lines : array string = sm'::split "\n" text |> array
+    := rows : array varga_oracle_row = lines |> am'::choose varga_row_of
+    := zeros = varga_names () |> listm::map (\ (_ : string) => 0i32)
+    := counts = rows |> arraym::fold varga_tally zeros
+    := n : i32 = am'::length rows
+    console::write_line (report (varga_names ()) counts ("VARGA-ORACLE rows=" ++#? n ++# " mismatches:"))
+    0i32

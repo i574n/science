@@ -1,0 +1,71 @@
+///- --package .
+:# siddhanta static =
+    :< testing
+
+:< sm'_operators
+:< astro
+
+:| graha =
+    | SiddhantaSun
+    | SiddhantaMoon
+    | SiddhantaMars
+    | SiddhantaJupiter
+    | SiddhantaSaturn
+
+:! !! ahargana = f64
+
+:! !! siddhantic_longitude = f64
+
+:= kali_epoch_jd () : f64 = 588465.5
+
+:= civil_days_per_mahayuga () : f64 = 1577917828.0
+
+:= revolutions (g : graha) : f64 =
+    ?= g ?|
+    | SiddhantaSun => 4320000.0
+    | SiddhantaMoon => 57753336.0
+    | SiddhantaMars => 2296832.0
+    | SiddhantaJupiter => 364220.0
+    | SiddhantaSaturn => 146568.0
+
+:= ahargana_of (jd : f64) : option ahargana =
+    ? jd >= kali_epoch_jd () ?> Some (ahargana (jd - kali_epoch_jd ())) |: None
+
+:= days_of ((ahargana a) : ahargana) : f64 = a
+
+:= mean_longitude (g : graha) ((ahargana a) : ahargana) : siddhantic_longitude =
+    := turns = a * revolutions g / civil_days_per_mahayuga ()
+    siddhantic_longitude (360.0 * (turns - math::floor turns))
+
+:= siddhantic_value ((siddhantic_longitude l) : siddhantic_longitude) : f64 = l
+
+:= sidereal_year_days () : f64 = civil_days_per_mahayuga () / revolutions SiddhantaSun
+
+:= synodic_month_days () : f64 =
+    civil_days_per_mahayuga () / (revolutions SiddhantaMoon - revolutions SiddhantaSun)
+
+///> rust
+:# the_kali_epoch_counts_zero_days_and_puts_every_mean_graha_at_zero =
+    ?= ahargana_of (kali_epoch_jd ()) ?|
+    | Some a =>
+        (
+            days_of a,
+            siddhantic_value (mean_longitude SiddhantaSun a),
+            siddhantic_value (mean_longitude SiddhantaMoon a),
+            siddhantic_value (mean_longitude SiddhantaSaturn a)
+        )
+        |> _assert_eq (0.0, 0.0, 0.0, 0.0)
+    | None => failwith "the epoch itself has an ahargana"
+
+///> rust
+:# the_surya_siddhanta_sidereal_year_and_synodic_month_follow_from_its_integers =
+    (abs (sidereal_year_days () - 365.2587565) < 0.0000001, abs (synodic_month_days () - 29.530587946) < 0.000001)
+    |> _assert_eq (!+, !+)
+
+///> rust
+:# a_date_before_the_kali_epoch_has_no_ahargana =
+    (ahargana_of 588000.0 |> optionm::map days_of) |> _assert_eq None
+
+///> rust
+:# a_siddhantic_longitude_is_not_a_bare_degree fails "(siddhantic_longitude : *)" =
+    siddhantic_value 10.0 |> ignore

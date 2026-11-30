@@ -1,0 +1,74 @@
+///- --package .
+:# slow_bench static =
+    :< testing
+
+:< sm'_operators
+:< spk_daf
+:< spk_file
+:< global_school
+:< global_slow
+:< couple_rows
+:< moon_span
+:< koota
+:< bench_pair
+
+:= has_number (xs : list i32) (x : i32) : bool = xs |> listm::fold (\ (found : bool) (y : i32) => found || y = x) !-
+
+:= nakshatras_text (day : day_charts) : string =
+    ?= moon_places day ?|
+    | Some s =>
+        places_in s
+        |> listm::fold (\ (acc : list i32) (p : pada_index) => := n = nakshatra_in p in ? has_number acc n ?> acc |: n :: acc) []
+        |> listm::rev
+        |> listm::fold (\ (acc : string) (n : i32) => ? acc = "" ?> "" ++#? n |: acc ++# "," ++#? n) ""
+    | None => "-"
+
+:= slow_line ((couple fields) : couple) (b : day_charts) (g : day_charts) (s : slow_interval) : string =
+    := ids = qid_text fields::a ++# "\t" ++# qid_text fields::b
+    ids ++# "\t" ++#? slow_low s ++# "\t" ++#? slow_high s ++# "\t" ++# nakshatras_text b ++# "\t" ++# nakshatras_text g
+
+:= slow_pair (d : daf_bytes) (t : tau_days) (c : couple) (r : civil_date * civil_date) : option string =
+    := bride, groom = r
+    := day_of = dyn (\ (x : civil_date) => day_from_civil d x None)
+    day_of bride
+    |> optionm::bind (\ (b : day_charts) => day_of groom |> optionm::map (\ (g : day_charts) => slow_line c b g (slow_certified t 12i32 b g)))
+
+:= slow_couple (d : daf_bytes) (t : tau_days) (c : couple) : option string =
+    ? is_confirmatory c ?> None |: roles_of c |> optionm::bind (slow_pair d t c)
+
+:= dev_only (line : string) : option couple =
+    couple_of line |> optionm::bind (\ (c : couple) => ? is_confirmatory c ?> None |: Some c)
+
+:= main () : i32 =
+    := limit : i32 = env::number_or "LIMIT" 100i32
+    := offset : i32 = env::number_or "OFFSET" 0i32
+    ?= tau_of 7.0 ?|
+    | Some t =>
+        ?= env::try_get_environment_variable "SPIRAL_DE440S" |> optionm::bind ephemeris_at ?|
+        | Some d =>
+            := rows : array string = sm'::split "\n" (file_system::read_all_text (env::get_environment_variable "PREPARED")) |> array
+            := dev : array couple = rows |> am'::choose dev_only
+            := dev_count : i32 = am'::length dev
+            := start = ? offset < dev_count ?> offset |: dev_count
+            := n = ? limit < dev_count - start ?> limit |: dev_count - start
+            := chosen : array couple = arraym::init (dyn n) (\ (i : i32) => am'::index (start + i) dev)
+            := lines : array string = chosen |> am'::choose (slow_couple d t)
+            file_system::write_all_text (env::get_environment_variable "OUT") (lines |> sm'::join' "\n")
+            console::write_line ("SLOWBENCH split=dev tau=7 parsed=" ++#? dev_count ++# " scored=" ++#? am'::length lines ++# " offset=" ++#? start ++# " limit=" ++#? limit)
+            0i32
+        | None =>
+            console::write_line "SPIRAL_DE440S must name a readable de440s.bsp"
+            1i32
+    | None =>
+        console::write_line "seven days is a tau"
+        1i32
+
+///> rust
+:# a_day_whose_moon_crosses_a_nakshatra_lists_each_nakshatra_once =
+    := crossing = day_of_moons [ 0.0; 20.0; 5.0 ] |> optionm::map nakshatras_text
+    := inside = day_of_moons [ 30.0; 31.0 ] |> optionm::map nakshatras_text
+    (crossing = Some "0,1" || crossing = Some "1,0", inside) |> _assert_eq (!+, Some "2")
+
+///> rust
+:# a_bare_string_is_not_a_couple fails "(couple : *)" =
+    slow_line "Q1" |> ignore

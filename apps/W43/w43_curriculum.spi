@@ -1,0 +1,306 @@
+///- --package .
+:# w43_curriculum static =
+    :< testing
+
+:< sm'_operators
+:< keyed_rng
+:< w43
+
+:| family =
+    | Encode
+    | Decode
+    | Mjd
+    | Next
+    | Previous
+    | Cycle43
+    | Boundary
+    | OffsetAblation
+    | WrongOffset
+
+:| split =
+    | Train
+    | HeldoutMagnitude
+    | HeldoutOffset
+
+:| w43_draw =
+    | MagnitudePick : u32
+    | SignPick : u32
+    | DatePick : u32
+    | OffsetPick : u32
+
+:+ purpose_code w43_draw =
+    \ p =>
+        ?= p ?|
+        | MagnitudePick i => 7000000u32 + i
+        | SignPick i => 7100000u32 + i
+        | DatePick i => 7200000u32 + i
+        | OffsetPick i => 7300000u32 + i
+
+:| w43_task =
+    | EncodeYear : year
+    | DecodeCode : code
+    | MjdOfDate : date
+    | NextOf : code
+    | PreviousOf : code
+    | CycleOf : year
+    | BoundaryAt : year
+    | EncodeWithOffset : offset * year
+    | WrongOffsetOf : code * year
+
+:| w43_answer =
+    | CodeOut : code
+    | NoCode
+    | YearOut : year
+    | MjdOut : mjd
+    | ResidueOut : i32
+    | Flag : bool
+
+:== curriculum_row =
+    {
+        id : u32
+        split : split
+        family : family
+        magnitude : i32
+        input : w43_task
+        expected : w43_answer
+        agreed : bool
+    }
+
+:= epoch_year () : i32 = 1943i32
+
+:= pick (salt : u32) (id : u32) (purpose : w43_draw) : u32 =
+    draw (roll_key (seed salt) (tick id) (entity 43u32) purpose)
+
+:= abs_i32 (x : i32) : i32 = ? x < 0i32 ?> 0i32 - x |: x
+
+:= below (salt : u32) (id : u32) (purpose : w43_draw) (bound : u32) : i32 =
+    := r : i32 = conv (pick salt id purpose % bound)
+    r
+
+:= signed (salt : u32) (id : u32) (k : u32) (size : i32) : i32 =
+    ? pick salt id (SignPick k) % 2u32 = 0u32 ?> size |: 0i32 - size
+
+:= magnitude_of (s : split) (salt : u32) (id : u32) : i32 =
+    ?= s ?|
+    | HeldoutMagnitude => 5000i32 + below salt id (MagnitudePick 0u32) 15001u32
+    | _ =>
+        := band = ? id % 3u32 = 0u32 ?> 51u32 |: ? id % 3u32 = 1u32 ?> 501u32 |: 5000u32
+        below salt id (MagnitudePick 0u32) band
+
+:= offset_size (s : split) (salt : u32) (id : u32) : i32 =
+    ?= s ?|
+    | HeldoutOffset => 100i32 + below salt id (OffsetPick 0u32) 901u32
+    | _ => 1i32 + below salt id (OffsetPick 0u32) 20u32
+
+:= code_with (o : offset) (y : year) : code =
+    ?= encode_with o y ?|
+    | Some c => c
+    | None => failwith "a year past the offset encodes"
+
+:= code_at (y : year) : code = code_with (canonical_offset ()) y
+
+:= date_at (salt : u32) (id : u32) (y : year) : date =
+    := m = 1i32 + below salt id (DatePick 0u32) 12u32
+    := d = 1i32 + below salt id (DatePick 1u32) 28u32
+    on (year_number y) m d
+
+:= task_of (f : family) (s : split) (salt : u32) (id : u32) : w43_task * i32 =
+    := m = magnitude_of s salt id
+    := y = year (epoch_year () + signed salt id 0u32 m)
+    ?= f ?|
+    | Encode => EncodeYear y, m
+    | Decode => DecodeCode (code_at y), m
+    | Mjd => MjdOfDate (date_at salt id y), m
+    | Next => NextOf (code_at y), m
+    | Previous => PreviousOf (code_at y), m
+    | Cycle43 => CycleOf y, m
+    | Boundary =>
+        := delta = below salt id (OffsetPick 1u32) 7u32 - 3i32
+        := digits = ? id % 3u32 = 0u32 ?> 2i32 |: ? id % 3u32 = 1u32 ?> 3i32 |: 4i32
+        BoundaryAt (year (year_number (boundary_year digits) + delta)), abs_i32 delta
+    | OffsetAblation =>
+        := size = offset_size s salt id
+        EncodeWithOffset (offset (57400i32 + signed salt id 1u32 size), y), size
+    | WrongOffset =>
+        := size = ? id % 2u32 = 0u32 ?> 0i32 |: offset_size s salt id
+        WrongOffsetOf (code_with (offset (57400i32 + signed salt id 1u32 size)) y, y), size
+
+:= code_answer (c : option code) : w43_answer =
+    ?= c ?|
+    | Some k => CodeOut k
+    | None => NoCode
+
+:= answer_of (t : w43_task) : w43_answer =
+    ?= t ?|
+    | EncodeYear y => code_answer (encode y)
+    | DecodeCode c => YearOut (decode c)
+    | MjdOfDate d => MjdOut (mjd_of_date d)
+    | NextOf c => code_answer (next_code c)
+    | PreviousOf c => code_answer (previous_code c)
+    | CycleOf y => ResidueOut (cycle43 y)
+    | BoundaryAt y => Flag (is_boundary y)
+    | EncodeWithOffset (o, y) => code_answer (encode_with o y)
+    | WrongOffsetOf (c, y) => Flag (wrong_offset c y)
+
+:= family_of (t : w43_task) : family =
+    ?= t ?|
+    | EncodeYear _ => Encode
+    | DecodeCode _ => Decode
+    | MjdOfDate _ => Mjd
+    | NextOf _ => Next
+    | PreviousOf _ => Previous
+    | CycleOf _ => Cycle43
+    | BoundaryAt _ => Boundary
+    | EncodeWithOffset _ => OffsetAblation
+    | WrongOffsetOf _ => WrongOffset
+
+:= last_digit (c : option code) : i32 =
+    := t = code_or_empty c
+    ?= digit_value (sm'::substring ((sm'::length t : i32) - 1i32) 1i32 t) ?|
+    | Some d => d
+    | None => -1i32
+
+:= is_digit_boundary (y : year) : bool =
+    := n = year_number y
+    := at = \ (k : i32) => n = year_number (boundary_year k)
+    at 2i32 || at 3i32 || at 4i32 || at 5i32
+
+:= agrees (t : w43_task) (a : w43_answer) : bool =
+    ?= t, a ?|
+    | EncodeYear y, CodeOut c => year_number (decode c) = year_number y
+    | EncodeYear y, NoCode => year_number y + 57400i32 <= 0i32
+    | DecodeCode c, YearOut y => code_or_empty (encode y) = code_text c
+    | MjdOfDate d, MjdOut m => date_parts (date_of_mjd m) = date_parts d
+    | NextOf c, CodeOut n => code_or_empty (previous_code n) = code_text c
+    | PreviousOf c, CodeOut p => code_or_empty (next_code p) = code_text c
+    | PreviousOf c, NoCode => code_value c = 1i32
+    | CycleOf y, ResidueOut r => last_digit (encode y) = r
+    | BoundaryAt y, Flag b => b = is_digit_boundary y
+    | EncodeWithOffset (o, y), CodeOut c => year_number (decode_with o c) = year_number y
+    | WrongOffsetOf (c, y), Flag b => b = not (code_or_empty (encode y) = code_text c)
+    | _ => !-
+
+:= row_of (f : family) (s : split) (salt : u32) (id : u32) : curriculum_row =
+    := task, magnitude = task_of f s salt id
+    := expected = answer_of task
+    {
+        id = id
+        split = s
+        family = family_of task
+        magnitude = magnitude
+        input = task
+        expected = expected
+        agreed = agrees task expected
+    }
+
+:~ ^ rows_from
+    (f : family) (s : split) (salt : u32) (id : u32) (n : u32) (acc : list curriculum_row)
+    : list curriculum_row
+    =
+    ? id >= n ?> listm::rev acc |: rows_from f s salt (id + 1u32) n (row_of f s salt id :: acc)
+
+:= families_of (s : split) : list family =
+    ?= s ?|
+    | Train => [ Encode; Decode; Mjd; Next; Previous; Cycle43; Boundary; OffsetAblation; WrongOffset ]
+    | HeldoutMagnitude => [ Encode; Decode; Mjd; Next; Previous; Cycle43 ]
+    | HeldoutOffset => [ OffsetAblation; WrongOffset ]
+
+:= split_rows (s : split) (salt : u32) (n : u32) : list curriculum_row =
+    families_of s |> listm::map (\ (f : family) => rows_from f s salt 0u32 n []) |> listm::concat
+
+:= curriculum (salt : u32) : list curriculum_row =
+    listm::concat
+        [
+            split_rows Train salt 20u32
+            split_rows HeldoutMagnitude salt 10u32
+            split_rows HeldoutOffset salt 10u32
+        ]
+
+:= task_text (t : w43_task) : string =
+    ?= t ?|
+    | EncodeYear y => "encode " ++# sm'::show (year_number y)
+    | DecodeCode c => "decode " ++# code_text c
+    | MjdOfDate d =>
+        := y, m, dd = date_parts d
+        "mjd " ++# sm'::show y ++# "-" ++# sm'::show m ++# "-" ++# sm'::show dd
+    | NextOf c => "next " ++# code_text c
+    | PreviousOf c => "previous " ++# code_text c
+    | CycleOf y => "cycle43 " ++# sm'::show (year_number y)
+    | BoundaryAt y => "boundary " ++# sm'::show (year_number y)
+    | EncodeWithOffset (o, y) =>
+        ?= o ?|
+        | offset k => "encode " ++# sm'::show (year_number y) ++# " offset " ++# sm'::show k
+    | WrongOffsetOf (c, y) => "wrong_offset " ++# code_text c ++# " " ++# sm'::show (year_number y)
+
+:= answer_text (a : w43_answer) : string =
+    ?= a ?|
+    | CodeOut c => code_text c
+    | NoCode => "none"
+    | YearOut y => sm'::show (year_number y)
+    | MjdOut m => sm'::show (mjd_number m)
+    | ResidueOut r => sm'::show r
+    | Flag b => ? b ?> "true" |: "false"
+
+:= row_text (x : curriculum_row) : string = task_text x::input ++# " -> " ++# answer_text x::expected
+
+:= probe_salt () : u32 =
+    ? file_system.read_text_or_empty "/w43-curriculum-run-time-probe-missing" = "" ?> 20261122u32 |: 1u32
+
+:= all_rows (p : curriculum_row -> bool) (rows : list curriculum_row) : bool =
+    rows |> listm::fold (\ (ok : bool) (x : curriculum_row) => ok && p x) !+
+
+:= year_family (f : family) : bool =
+    ?= f ?|
+    | OffsetAblation => !-
+    | WrongOffset => !-
+    | Boundary => !-
+    | _ => !+
+
+///> rust
+:# every_row_is_rechecked_by_an_independent_path =
+    := rows = curriculum (probe_salt ())
+    ((listm::length rows : i32), all_rows (\ x => x::agreed) rows) |> _assert_eq (260i32, !+)
+
+///> rust
+:# a_fixed_salt_reproduces_its_rows_and_another_salt_does_not =
+    := salt = probe_salt ()
+    := texts = \ (k : u32) => curriculum k |> listm::map row_text
+    (texts salt = texts salt, texts salt = texts (salt + 1u32)) |> _assert_eq (!+, !-)
+
+///> rust
+:# the_round_trip_holds_far_from_the_epoch =
+    := far = split_rows HeldoutMagnitude (probe_salt ()) 10u32
+    := round_trip = \ (y : i32) => ?= encode (year y) ?| | Some c => year_number (decode c) | None => 0i32
+    (all_rows (\ x => x::agreed && x::magnitude >= 5000i32) far, round_trip 21943i32, round_trip (0i32 - 18057i32))
+    |> _assert_eq (!+, 21943i32, -18057i32)
+
+///> rust
+:# wrong_offset_flags_a_known_leakage_row =
+    := leak = WrongOffsetOf (code_with (offset 57401i32) (year 1943i32), year 1943i32)
+    := clean = WrongOffsetOf (code_at (year 1943i32), year 1943i32)
+    (task_text leak, answer_text (answer_of leak), answer_text (answer_of clean))
+    |> _assert_eq ("wrong_offset W44 1943", "true", "false")
+
+///> rust
+:# boundary_year_is_exact_at_a_digit_boundary =
+    := flag = \ (y : i32) => answer_text (answer_of (BoundaryAt (year y)))
+    (flag 22107i32, flag 22106i32, flag (0i32 - 55551i32), flag (0i32 - 55550i32), flag (0i32 - 57357i32))
+    |> _assert_eq ("true", "false", "true", "false", "true")
+
+///> rust
+:# no_train_row_falls_inside_a_held_out_band =
+    := salt = probe_salt ()
+    := train = split_rows Train salt 20u32
+    := year_rows_near = all_rows (\ x => not (year_family x::family) || x::magnitude < 5000i32) train
+    := offset_rows_small = all_rows (\ x => year_family x::family || x::magnitude < 100i32) train
+    := held_offsets =
+        all_rows (\ x => x::magnitude = 0i32 || x::magnitude >= 100i32) (split_rows HeldoutOffset salt 10u32)
+    (year_rows_near, offset_rows_small, held_offsets) |> _assert_eq (!+, !+, !+)
+
+///> rust
+:# a_task_takes_a_year_not_a_bare_number fails "(year : *)" =
+    EncodeYear 1943i32 |> ignore
+
+///> rust
+:# a_checked_code_cannot_be_forged_outside_its_module fails "does not have the key: checked_code" =
+    w43_check::checked_code (code "W43", "Q") |> ignore

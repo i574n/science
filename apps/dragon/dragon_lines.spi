@@ -1,0 +1,437 @@
+///- --package .
+:# dragon_lines static =
+    :< testing
+
+:< sm'_operators
+:< math
+:< vec3
+:< measure
+:< dragon
+:< dragon_kml
+
+:== vertex = position sphere * length metres
+
+:= on_sphere ((p, alt) : position wgs84 * length metres) : vertex = assumed_spherical p, alt
+
+:= on_ellipsoid ((p, alt) : vertex) : position wgs84 * length metres = assumed_wgs84 p, alt
+
+:= at_sea_level (p : position sphere) : vertex = p, in_metres 0f64
+
+:= ab_antipodes (a : position sphere) (b : position sphere) : option (list vertex) =
+    ?= pole_through a b ?|
+    | Some n =>
+        ?= projected b n ?|
+        | Some b2 => Some (listm::map at_sea_level [ a; b2; antipode a; antipode b2; a ])
+        | None => None
+    | None => None
+
+:= quarter_step (through : position sphere) (n : pole sphere) : option (list vertex) =
+    := vn = pole_vector n
+    ?= direction (in_plane_of (vector_at through) vn) ?|
+    | Some u =>
+        ?= direction (vn >< u) ?|
+        | Some v =>
+            := quarter = [ u; v; negate_vec u; negate_vec v; u ]
+            Some (listm::map (\ w => at_sea_level (position_of_vector w)) quarter)
+        | None => None
+    | None => None
+
+:= closest_to (hint : position sphere) ((p, q) : position sphere * position sphere) : position sphere =
+    ? degrees_apart p hint <= degrees_apart q hint ?> p |: q
+
+:= rotated_line (line : list vertex) (delta : angle degrees) : list vertex =
+    listm::map (\ ((p, alt) : vertex) => (rotated_east p delta, alt)) line
+
+:= meridian_of (line : list vertex) (tolerance : f64) : option f64 =
+    ?= line ?|
+    | [] => None
+    | (first, _) :: rest =>
+        := base = lon_of first
+        := spread = listm::fold (\ acc ((p, _) : vertex) => max acc (abs (wrapped_degrees (lon_of p - base)))) 0f64 rest
+        ? spread <= tolerance ?> Some base |: None
+
+:= nearest_vertex (score : vertex -> f64) (line : list vertex) : option vertex =
+    listm'::index_of_min_by score line |> optionm::bind (\ i => listm'::try_item_ i line)
+
+:= snapped_by_rotation (line : list vertex) (target : position sphere) (anchor_lat : option f64) : list vertex =
+    ?= meridian_of line 0.001f64 ?|
+    | Some base => rotated_line line (in_degrees (wrapped_degrees (lon_of target - base)))
+    | None =>
+        := score =
+            ?= anchor_lat ?|
+            | Some lat => \ ((p, _) : vertex) => abs (lat_of p - lat)
+            | None => \ ((p, _) : vertex) => degrees_apart p target
+        ?= nearest_vertex score line ?|
+        | Some (p, _) => rotated_line line (in_degrees (wrapped_degrees (lon_of target - lon_of p)))
+        | None => line
+
+:= same_place (a : position sphere) (b : position sphere) : bool = lon_of a = lon_of b && lat_of a = lat_of b
+
+:= snapped_vertex (line : list vertex) (target : position sphere) : option (list vertex) =
+    ?= line ?|
+    | (p0, h0) :: (p1, h1) :: (p2, h2) :: (p3, h3) :: rest =>
+        := four = [ (p0, h0); (p1, h1); (p2, h2); (p3, h3) ]
+        := best =
+            listm'::index_of_min_by (\ ((p, _) : vertex) => degrees_apart p target) four |> optionm'::default_value 0i32
+        := opposite = (best + 2i32) % 4i32
+        := placed =
+            \ (i : i32) ((p, h) : vertex) =>
+                ? i = best ?> (target, h) |: (? i = opposite ?> (antipode target, h) |: (p, h))
+        := v0 = placed 0i32 (p0, h0)
+        := q0, _ = v0
+        := closed_rest =
+            ?= rest ?|
+            | (pc, hc) :: tail ?& same_place pc p0 => (q0, hc) :: tail
+            | _ => rest
+        Some (v0 :: placed 1i32 (p1, h1) :: placed 2i32 (p2, h2) :: placed 3i32 (p3, h3) :: closed_rest)
+    | _ => None
+
+:~ ^ first_pole_with (p : position sphere) (rest : list vertex) : option (pole sphere) =
+    ?= rest ?|
+    | [] => None
+    | (q, _) :: more =>
+        := d = degrees_apart p q
+        ? d < 0.000001f64 || abs (d - 180f64) < 0.001f64 ?> first_pole_with p more |: pole_through p q
+
+:~ ^ pole_of_line (line : list vertex) : option (pole sphere) =
+    ?= line ?|
+    | [] => None
+    | (p, _) :: rest =>
+        ?= first_pole_with p rest ?|
+        | Some n => Some n
+        | None => pole_of_line rest
+
+:= poles_parallel (a : pole sphere) (b : pole sphere) (tolerance : f64) : bool =
+    1f64 - abs (pole_vector a <.> pole_vector b) <= tolerance
+
+:== plane_group = pole sphere * list string
+
+:~ ^ grouped_into (n : pole sphere) (name : string) (groups : list plane_group) : list plane_group =
+    ?= groups ?|
+    | [] => [ (n, [ name ]) ]
+    | (g, names) :: rest =>
+        ? poles_parallel n g 0.000001f64
+        ?> (g, listm::append names [ name ]) :: rest
+        |: (g, names) :: grouped_into n name rest
+
+:= grouped_by_plane (lines : list (string * list vertex)) : list (list string) =
+    lines
+    |> listm::fold
+        \ groups ((name, line) : string * list vertex) =>
+            ?= pole_of_line line ?|
+            | Some n => grouped_into n name groups
+            | None => groups
+        []
+    |> listm::map (\ ((_, names) : plane_group) => names)
+
+:= coordinate_text ((p, alt) : position wgs84 * length metres) : string =
+    sm'::format_fixed 14i32 (lon_of p)
+    ++# "," ++# sm'::format_fixed 14i32 (lat_of p)
+    ++# "," ++# sm'::format_fixed 14i32 (metres_value alt)
+
+:= coordinates_text (line : list (position wgs84 * length metres)) : string =
+    line |> listm::map coordinate_text |> sm'::concat_list " "
+
+:= text_between (kml : string) (from : i32) (until : i32) : string = sm'::substring from (until - from) kml
+
+:= text_after (kml : string) (from : i32) : string = sm'::substring from ((sm'::length kml : i32) - from) kml
+
+:~ ^ placemark_spans (kml : string) (pos : i32) : list (i32 * i32) =
+    := s = xml::find_from "<Placemark" kml pos
+    ? s < 0i32
+    ?> []
+    |:
+        := e = xml::find_from "</Placemark>" kml s
+        ? e < 0i32 ?> [] |: (s, e + 12i32) :: placemark_spans kml (e + 12i32)
+
+:= span_name (kml : string) ((s, e) : i32 * i32) : option string =
+    := name_at = xml::find_from "<name>" kml s
+    := name_end = xml::find_from "</name>" kml name_at
+    ? name_at < 0i32 || name_end < 0i32 || name_end > e
+    ?> None
+    |: Some (xml::decode_entities (sm'::trim (text_between kml (name_at + 6i32) name_end)))
+
+:= coordinates_span (kml : string) ((s, e) : i32 * i32) : option (i32 * i32) =
+    := line = xml::find_from "<LineString" kml s
+    := text_at = xml::find_from "<coordinates>" kml line
+    := text_end = xml::find_from "</coordinates>" kml text_at
+    ? line < 0i32 || text_at < 0i32 || text_end < 0i32 || text_end > e ?> None |: Some (text_at + 13i32, text_end)
+
+:= leading_blank (text : string) : string =
+    := trimmed = sm'::trim text
+    ? trimmed = "" ?> text |: text_between text 0i32 (xml::find_from trimmed text 0i32)
+
+:~ ^ first_indent (lines : list string) : string =
+    ?= lines ?|
+    | [] => ""
+    | l :: rest => ? sm'::trim l = "" ?> first_indent rest |: leading_blank l
+
+:= replaced_inner (old : string) (fresh : string) : string =
+    ? xml::find_from "\n" old 0i32 < 0i32
+    ?> fresh
+    |:
+        := lines = sm'::split_list "\n" old
+        := tail : string = listm'::last lines
+        "\n" ++# first_indent lines ++# fresh ++# "\n" ++# (? sm'::trim tail = "" ?> tail |: "")
+
+:~ ^ span_named (kml : string) (name : string) (spans : list (i32 * i32)) : option (i32 * i32) =
+    ?= spans ?|
+    | [] => None
+    | span :: rest => ? span_name kml span = Some name ?> Some span |: span_named kml name rest
+
+:= with_line_coordinates (kml : string) (name : string) (line : list (position wgs84 * length metres)) : option string =
+    ?= span_named kml name (placemark_spans kml 0i32) ?|
+    | Some span =>
+        ?= coordinates_span kml span ?|
+        | Some (text_at, text_end) =>
+            := inner = replaced_inner (text_between kml text_at text_end) (coordinates_text line)
+            Some (text_between kml 0i32 text_at ++# inner ++# text_after kml text_end)
+        | None => None
+    | None => None
+
+:| snap =
+    | ByRotation
+    | ByVertex
+
+:= line_named (name : string) (items : list placemark) : option (list (position wgs84 * length metres)) =
+    ?= geometry_named name items ?|
+    | Some (Line ps) => Some ps
+    | _ => None
+
+:= snapped (how : snap) (line : list vertex) (target : position sphere) : option (list vertex) =
+    ?= how ?|
+    | ByRotation => Some (snapped_by_rotation line target None)
+    | ByVertex => snapped_vertex line target
+
+:= line_through_point (kml : string) (line_name : string) (point_name : string) (how : snap) : option string =
+    := items = placemarks kml
+    ?= line_named line_name items ?|
+    | Some ps =>
+        ?= point_named point_name items ?|
+        | Some target =>
+            ?= snapped how (listm::map on_sphere ps) (assumed_spherical target) ?|
+            | Some moved => with_line_coordinates kml line_name (listm::map on_ellipsoid moved)
+            | None => None
+        | None => None
+    | None => None
+
+:= dragon_to_817 () : list vertex =
+    listm::map at_sea_level
+        [
+            sirius ()
+            point_on 132.4852908637753f64 6.84235208591315f64
+            point_on 125.1538233141102f64 16.52124470186522f64
+            point_on -47.51470913622472f64 -6.84235208591315f64
+            sirius ()
+        ]
+
+:= matches (expected : list (f64 * f64)) (line : list vertex) : () =
+    (listm::length line : i32) |> testing::_assert_eq (listm::length expected : i32)
+    listm::fold
+        \ rest ((p, _) : vertex) =>
+            ?= rest ?|
+            | (lon, lat) :: more =>
+                lon_of p |> testing::_assert_approx_eq (Some 0.000000001f64) lon
+                lat_of p |> testing::_assert_approx_eq (Some 0.000000001f64) lat
+                more
+            | [] => []
+        expected
+        line
+    |> ignore
+
+:~ ^ least_miss (rest : list vertex) (prev : vertex) (target : position wgs84) (best : f64) : f64 =
+    ?= rest ?|
+    | next :: tail =>
+        := a, _ = on_ellipsoid prev
+        := b, _ = on_ellipsoid next
+        := miss = metres_value (dragon_gnomonic::miss_from_geodesic a b target)
+        least_miss tail next target (? miss < best ?> miss |: best)
+    | [] => best
+
+:= ellipsoidal_miss (line : list vertex) (target : position sphere) : option (length metres) =
+    ?= line ?|
+    | first :: rest =>
+        ?= rest ?|
+        | [] => None
+        | _ => Some (in_metres (least_miss rest first (assumed_wgs84 target) 1000000000000f64))
+    | [] => None
+
+:= rotated_about (n : vec) (phi : f64) (v : vec) : vec =
+    cos phi *^ v ^+^ sin phi *^ (n >< v) ^+^ (1f64 - cos phi) * (n <.> v) *^ n
+
+:= turn_about (n : vec) (a : vec) (b : vec) : f64 = atan2 ((a >< b) <.> n) (a <.> b)
+
+:~ ^ ring_segment (n : vec) (a : vec) (phi : f64) (k : i32) (i : i32) (acc : list vertex) : list vertex =
+    ? i >= k
+    ?> acc
+    |:
+        := p = position_of_vector (rotated_about n (phi * conv i / conv k) a)
+        ring_segment n a phi k (i + 1i32) (at_sea_level p :: acc)
+
+:~ ^ densified_from (n : vec) (max_turn : f64) (rest : list vertex) (prev : vertex) (acc : list vertex) : list vertex =
+    ?= rest ?|
+    | next :: tail =>
+        := (a, _) = prev
+        := (b, _) = next
+        := va = unit_vector_of (to_unit_vector a)
+        := phi = turn_about n va (unit_vector_of (to_unit_vector b))
+        := k = max 1i32 (conv (ceil (abs phi / max_turn)) : i32)
+        densified_from n max_turn tail next (ring_segment n va phi k 0i32 acc)
+    | [] => listm::rev (prev :: acc)
+
+:= densified_ring (line : list vertex) (max_turn : f64) : option (list vertex) =
+    ?= line ?|
+    | (a, _) :: (b, _) :: _ =>
+        := va = unit_vector_of (to_unit_vector a)
+        := vb = unit_vector_of (to_unit_vector b)
+        ?= direction (va >< vb) ?|
+        | Some n => Some (densified_from n max_turn (listm'::skip_ 1i32 line) (at_sea_level a) [])
+        | None => None
+    | _ => None
+
+:= along_wgs84_geodesic (s : f64) : vertex =
+    := lat, lon, _ = dragon_geodesic::direct_degrees 20f64 10f64 50f64 s
+    at_sea_level (assumed_spherical (point_on lon lat))
+
+:= unwrapped (line : option (list vertex)) : list vertex =
+    ?= line ?|
+    | Some l => l
+    | None => failwith "the operation is defined here"
+
+///> rust
+:# the_ab_antipodes_ring_matches_the_python_source =
+    ab_antipodes (sirius ()) (at_817 ())
+    |> unwrapped
+    |> matches
+        [
+            (-54.84617668588975f64, -16.52124470186522f64)
+            (-47.51290175050977f64, -14.505876837309007f64)
+            (125.15382331411024f64, 16.52124470186522f64)
+            (132.48709824949026f64, 14.505876837309007f64)
+            (-54.84617668588975f64, -16.52124470186522f64)
+        ]
+
+///> rust
+:# the_quarter_step_through_zurich_matches_the_python_source =
+    quarter_step (zurich ()) (pole_817 ())
+    |> unwrapped
+    |> matches
+        [
+            (25.02706667745437f64, 12.481634503893252f64)
+            (119.14099057235944f64, 17.95694315875135f64)
+            (-154.97293332254566f64, -12.481634503893252f64)
+            (-60.85900942764056f64, -17.95694315875135f64)
+            (25.02706667745437f64, 12.481634503893252f64)
+        ]
+
+///> rust
+:# rotation_snaps_match_the_python_source =
+    snapped_by_rotation (dragon_to_817 ()) (crater1 ()) None
+    |> matches
+        [
+            (-52.98824441182629f64, -16.52124470186522f64)
+            (134.34322313783878f64, 6.842352085913148f64)
+            (127.01175558817363f64, 16.52124470186522f64)
+            (-45.65677686216125f64, -6.842352085913148f64)
+            (-52.98824441182629f64, -16.52124470186522f64)
+        ]
+    snapped_by_rotation (dragon_to_817 ()) (crater1 ()) (Some -10f64)
+    |> matches
+        [
+            (-60.31971196149131f64, -16.521244701865225f64)
+            (127.01175558817374f64, 6.84235208591315f64)
+            (119.68028803850859f64, 16.521244701865225f64)
+            (-52.98824441182629f64, -6.84235208591315f64)
+            (-60.31971196149131f64, -16.521244701865225f64)
+        ]
+
+///> rust
+:# a_meridian_line_snaps_by_longitude =
+    := on_meridian (lat : f64) : vertex = at_sea_level (point_on -47.5129f64 lat)
+    := meridian = listm::map on_meridian [ -10f64; 20f64; 60f64 ]
+    meridian_of meridian 0.001f64 |> _assert_eq (Some -47.5129f64)
+    meridian_of (dragon_to_817 ()) 0.001f64 |> _assert_eq None
+    snapped_by_rotation meridian (zurich ()) None
+    |> matches [ (8.511056496952392f64, -10f64); (8.511056496952392f64, 20f64); (8.511056496952392f64, 60f64) ]
+
+///> rust
+:# a_vertex_snap_keeps_the_ring_closed =
+    snapped_vertex (dragon_to_817 ()) (crater1 ())
+    |> unwrapped
+    |> matches
+        [
+            (-52.98824441182628f64, -16.81455884089764f64)
+            (132.4852908637753f64, 6.84235208591315f64)
+            (127.01175558817374f64, 16.81455884089764f64)
+            (-47.51470913622472f64, -6.84235208591315f64)
+            (-52.98824441182628f64, -16.81455884089764f64)
+        ]
+
+///> rust
+:# the_closest_intersection_to_zurich_is_sirius =
+    ?= pole_through (sirius ()) (crater1 ()) ?|
+    | Some other =>
+        ?= intersections (pole_817 ()) other ?|
+        | Some pair =>
+            := p = closest_to (zurich ()) pair
+            lon_of p |> _assert_approx_eq (tolerance ()) -54.846176685889745f64
+            lat_of p |> _assert_approx_eq (tolerance ()) -16.521244701865232f64
+        | None => failwith "distinct circles meet"
+    | None => failwith "sirius and crater1 span a great circle"
+
+///> rust
+:# distinct_planes_stay_in_distinct_groups =
+    := shifted = rotated_line (dragon_to_817 ()) (in_degrees 30f64)
+    grouped_by_plane [ ("a", dragon_to_817 ()); ("b", shifted); ("c", dragon_to_817 ()) ]
+    |> _assert_eq [ [ "a"; "c" ]; [ "b" ] ]
+
+///> rust
+:# coordinates_are_written_with_fourteen_decimals =
+    := first = point_on -54.84617668588975f64 -16.52124470186522f64, in_metres 0f64
+    := second = point_on 1f64 2.5f64, in_metres 340.6088153926372f64
+    := expected = "-54.84617668588975,-16.52124470186522,0.00000000000000 "
+    coordinates_text [ first; second ]
+    |> _assert_eq (expected ++# "1.00000000000000,2.50000000000000,340.60881539263721")
+
+///> rust
+:# patching_rewrites_only_the_named_line_and_keeps_its_indentation =
+    := kml = sample_kml ()
+    ?= line_through_point kml "dragon->817" "zurich" ByRotation ?|
+    | Some out =>
+        := before = xml::find_from "<coordinates>\n" kml 0i32
+        text_between out 0i32 before |> _assert_eq (text_between kml 0i32 before)
+        ?= line_named "dragon->817" (placemarks out) ?|
+        | Some ps => (listm::length ps : i32) |> _assert_eq 2i32
+        | None => failwith "the line survives the patch"
+        point_named "hiroshima" (placemarks out) |> optionm::map lon_of |> _assert_eq (Some 132.4870981080507f64)
+    | None => failwith "the line and the point are in the sample"
+
+///> rust
+:# a_missing_name_patches_nothing =
+    line_through_point (sample_kml ()) "nowhere" "zurich" ByRotation |> _assert_eq None
+
+///> rust
+:# a_kml_line_cannot_be_snapped_without_the_datum_choice fails "Unification" =
+    ?= line_named "dragon->817" (placemarks (sample_kml ())) ?|
+    | Some ps => snapped_by_rotation ps (zurich ()) None |> ignore
+    | None => ()
+///> rust
+:# a_target_on_the_ellipsoidal_geodesic_misses_its_vertices_by_nothing =
+    := line = [ along_wgs84_geodesic 0f64; along_wgs84_geodesic 500000f64; along_wgs84_geodesic 1000000f64 ]
+    := target, _ = along_wgs84_geodesic 750000f64
+    ?= ellipsoidal_miss line target ?|
+    | Some miss => metres_value miss |> _assert_approx_eq (Some 0.000001f64) 0f64
+    | None => failwith "a three-vertex line has segments"
+
+///> rust
+:# a_spherically_snapped_ring_stays_within_the_flattening_bound_on_wgs84 =
+    := snapped = snapped_by_rotation (dragon_to_817 ()) (crater1 ()) None
+    := sixth = pi / 6f64
+    ?= densified_ring snapped sixth ?|
+    | Some ring =>
+        ?= ellipsoidal_miss ring (crater1 ()) ?|
+        | Some miss =>
+            := bound = wgs84_flattening () * sixth * metres_value (mean_earth_radius ())
+            (metres_value miss > 0f64, metres_value miss < bound) |> _assert_eq (!+, !+)
+        | None => failwith "a densified ring has segments"
+    | None => failwith "the snapped ring has a pole"

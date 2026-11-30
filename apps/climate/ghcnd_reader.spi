@@ -1,0 +1,153 @@
+///- --package .
+:# ghcnd_reader static =
+    :< testing
+
+:< sm'_operators
+
+:! daily_obs = { tmax : option f64; tmin : option f64; prcp : option f64 }
+
+:= period_days () : i32 = 7305i32
+
+:= day_index (y : i32) (m : i32) (d : i32) : i32 =
+    station_hourly::days_from_civil y m d - station_hourly::days_from_civil 2001i32 1i32 1i32
+
+:= element_slot (element : string) : i32 =
+    ? element = "TMAX"
+    ?> 0i32
+    |? element = "TMIN"
+    ?> 1i32
+    |? element = "PRCP"
+    ?> 2i32
+    |: 0i32 - 1i32
+
+:= tenths_of (field : string) (qc : string) : option f64 =
+    := t = sm'::trim field
+    ? t = "-9999" || qc <> " "
+    ?> None
+    |:
+        ?= (convert::try_convert t : option i32) ?|
+        | Some v => Some (conv v / 10.0)
+        | None => None
+
+:~ ^ mark_days
+    (values : array_base f64)
+    (present : array_base bool)
+    (line : string)
+    (base : i32)
+    (slot : i32)
+    (y : i32)
+    (m : i32)
+    (d : i32)
+    : ()
+    =
+    ? d > 31i32
+    ?> ()
+    |:
+        := at = 21i32 + 8i32 * (d - 1i32)
+        := k = day_index y m d
+        := month_end = station_hourly::days_from_civil y (? m = 12i32 ?> 1i32 |: m + 1i32) 1i32
+        := valid_day =
+            station_hourly::days_from_civil y m d
+            < (? m = 12i32 ?> station_hourly::days_from_civil (y + 1i32) 1i32 1i32 |: month_end)
+        ? valid_day && k >= 0i32 && k < period_days () ?>
+            ?= tenths_of (sm'::substring at 5i32 line) (sm'::substring (at + 6i32) 1i32 line) ?|
+            | Some v =>
+                am'::set_base values (base + k * 3i32 + slot) v
+                am'::set_base present (base + k * 3i32 + slot) true
+            | None => ()
+        |: ()
+        mark_days values present line base slot y m (d + 1i32)
+
+:~ mark_line (values : array_base f64) (present : array_base bool) (line : string) : () =
+    ? (sm'::length line : i32) < 269i32
+    ?> ()
+    |:
+        := slot = element_slot (sm'::substring 17i32 4i32 line)
+        ?=
+            (sm'::substring 11i32 4i32 line |> convert::try_convert : option i32),
+            (sm'::substring 15i32 2i32 line |> convert::try_convert : option i32)
+        ?|
+        | Some y, Some m =>
+            ? slot >= 0i32 && y >= 2001i32 && y <= 2020i32
+            ?> mark_days values present line 0i32 slot y m 1i32
+            |: ()
+        | _ => ()
+
+:= value_at (values : array_base f64) (present : array_base bool) (i : i32) : option f64 =
+    ? am'::index_base i present ?> Some (am'::index_base i values) |: None
+
+:= series_of (text : string) : array daily_obs =
+    := n = period_days () * 3i32
+    := values : array_base f64 = am'::create_base n
+    := present : array_base bool = am'::create_base n
+    := idx : array i32 = arraym::init (dyn n) (\ i => i)
+    idx |> arraym::fold (\ _ i => am'::set_base present i false) ()
+    := lines : array string = sm'::split "\n" text |> array
+    lines |> arraym::fold (\ _ line => mark_line values present line) ()
+    arraym::init (dyn (period_days ())) (\ k =>
+        daily_obs {
+            tmax = value_at values present (k * 3i32)
+            tmin = value_at values present (k * 3i32 + 1i32)
+            prcp = value_at values present (k * 3i32 + 2i32)
+        }
+    )
+
+:= tmax_of ((daily_obs o) : daily_obs) : option f64 = o::tmax
+
+:= tmin_of ((daily_obs o) : daily_obs) : option f64 = o::tmin
+
+:= prcp_of ((daily_obs o) : daily_obs) : option f64 = o::prcp
+
+:= fixture_field (d : i32) : string =
+    ? d = 1i32
+    ?> "  215   "
+    |? d = 2i32
+    ?> "  -34 X "
+    |? d = 3i32
+    ?> "-9999   "
+    |? d = 30i32
+    ?> "    7   "
+    |: "  100   "
+
+:= fixture_line (year : string) (month : string) (element : string) : string =
+    := days : array i32 = arraym::init (dyn 31i32) (\ d => d + 1i32)
+    "USW00000001" ++# year ++# month ++# element ++# (days |> arraym::fold (\ acc d => acc ++# fixture_field d) "")
+
+:= some_or (o : option f64) : f64 =
+    ?= o ?|
+    | Some v => v
+    | None => 0.0 - 999.0
+
+///> rust
+///> typescript
+:# a_dly_value_is_tenths_and_a_flagged_or_missing_day_is_absent =
+    := text =
+        fixture_line "2001" "01" "TMAX"
+        ++# "\n"
+        ++# fixture_line "2001" "02" "PRCP"
+        ++# "\n"
+        ++# fixture_line "2000" "12" "TMAX"
+    := s : array daily_obs = series_of text
+    (
+        (
+            some_or (tmax_of (am'::index 0i32 s)),
+            some_or (tmax_of (am'::index 1i32 s)),
+            some_or (tmax_of (am'::index 2i32 s)),
+            some_or (tmin_of (am'::index 0i32 s)),
+            some_or (prcp_of (am'::index 31i32 s)),
+            some_or (prcp_of (am'::index 58i32 s)),
+            some_or (prcp_of (am'::index 59i32 s))
+        )
+        = (21.5, 0.0 - 999.0, 0.0 - 999.0, 0.0 - 999.0, 21.5, 10.0, 0.0 - 999.0)
+    )
+    |> _assert_eq true
+
+///> rust
+///> typescript
+:# the_series_spans_7305_days_from_2001_to_2020 =
+    (
+        (am'::length (series_of "") : i32),
+        day_index 2020i32 12i32 31i32,
+        day_index 2001i32 3i32 1i32
+    )
+    |> _assert_eq (7305i32, 7304i32, 59i32)

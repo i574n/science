@@ -1,0 +1,175 @@
+///- --package .
+:# pair_now static =
+    :< testing
+
+:< sm'_operators
+:< spk_daf
+:< spk_file
+:< global_school
+:< moon_span
+:< koota
+:< bench_pair
+:< global_slow
+:< astro
+
+:= instant_day (d : daf_bytes) (jd : f64) : option day_charts = day_from_file d jd 0.000001 2i32
+
+:= interval_text (low : f64) (high : f64) : string = "[" ++#? low ++# ", " ++#? high ++# "]"
+
+:= guna_text (g : guna_interval) : string = interval_text (interval_low g) (interval_high g)
+
+:= pair_line (label : string) (p : pair_scores) : string =
+    := g = global_of p
+    label ++# " classical=" ++# guna_text (classical_of p) ++# " simplified=" ++# guna_text (simplified_of p) ++# " global=" ++# interval_text (score_low g) (score_high g) ++# " global_mid=" ++#? (score_low g + score_high g) / 2.0
+
+:= koota_names () : list string = [ "varna"; "vashya"; "tara"; "yoni"; "maitri"; "gana"; "bhakoot"; "nadi" ]
+
+:~ ^ koota_lines (names : list string) (gs : list guna_interval) : list string =
+    ?= names ?|
+    | n :: ns =>
+        ?= gs ?|
+        | g :: rest => ("PAIR koota " ++# n ++# "=" ++# guna_text g) :: koota_lines ns rest
+        | [] => []
+    | [] => []
+
+:= hour_line (d : daf_bytes) (groom : day_charts) (start : f64) (k : i32) : string =
+    := t = start + (conv k : f64) / 24.0
+    ?= instant_day d t |> optionm::bind (\ (bride : day_charts) => scores_of bride groom) ?|
+    | Some p => pair_line ("PAIR hour=" ++#? k) p
+    | None => "PAIR hour=" ++#? k ++# " no-score"
+
+:= slow_text (d : daf_bytes) (groom_jd : f64) (noon_ut : f64) : string =
+    ?= chart_from_file d groom_jd ?|
+    | Some him =>
+        ?= chart_from_file d noon_ut ?|
+        | Some her =>
+            [ 0.0; 7.0; 14.0 ]
+            |> listm::fold (\ (acc : string) (days : f64) =>
+                ?= tau_of days ?|
+                | Some t => acc ++# " slow_tau" ++#? days ++# "=" ++#? slow_score t 12i32 her him
+                | None => acc) ""
+        | None => " slow=no-chart"
+    | None => " slow=no-chart"
+
+:= date_line (d : daf_bytes) (groom : day_charts) (groom_jd : f64) (midnight : f64) (zone_hours : f64) (zone : option zone_offset) (k : i32) : string =
+    ?= civil_date_of (midnight + (conv k : f64)) ?|
+    | Some c =>
+        := slow = slow_text d groom_jd (midnight + (conv k : f64) + 0.5 - zone_hours / 24.0)
+        ?= day_from_civil d c zone |> optionm::bind (\ (bride : day_charts) => scores_of bride groom) ?|
+        | Some p => pair_line ("PAIR date_offset=" ++#? k) p ++# slow
+        | None => "PAIR date_offset=" ++#? k ++# " no-score" ++# slow
+    | None => "PAIR date_offset=" ++#? k ++# " bad-date"
+
+:= print_date (d : daf_bytes) (groom : day_charts) (groom_jd : f64) (midnight : f64) (zone_hours : f64) (zone : option zone_offset) (k : i32) : i32 =
+    console::write_line (date_line d groom groom_jd midnight zone_hours zone k)
+    1i32
+
+:= body_label (b : body) : string =
+    ?= b ?|
+    | BodySun => "Surya"
+    | BodyMoon => "Chandra"
+    | BodyMercury => "Budha"
+    | BodyJupiter => "Guru"
+    | BodyVenus => "Shukra"
+    | BodySaturn => "Shani"
+    | BodyMars => "Mangala"
+    | BodyRahu => "Rahu"
+    | BodyKetu => "Ketu"
+
+:= print_slow_hour (d : daf_bytes) (groom_jd : f64) (start : f64) (k : i32) : i32 =
+    console::write_line ("PAIR slow_hour=" ++#? k ++# slow_text d groom_jd (start + (conv k : f64) / 24.0))
+    1i32
+
+:= contribution_lines (d : daf_bytes) (groom_jd : f64) (noon_ut : f64) : list string =
+    ?= chart_from_file d groom_jd ?|
+    | Some him =>
+        ?= chart_from_file d noon_ut ?|
+        | Some her =>
+            ?= tau_of 7.0 ?|
+            | Some t =>
+                dyn (all_pairs ())
+                |> listm::map (\ (pair : body * body) =>
+                    := x, y = pair
+                    := part = damped_sum t x y (cross_cosines x y 12i32 her him) 1i32 0.0 / 972.0
+                    "PAIR contrib her=" ++# body_label x ++# " his=" ++# body_label y ++# " value=" ++#? part)
+            | None => []
+        | None => []
+    | None => []
+
+:= main () : i32 =
+    := groom_jd = env::get_environment_variable "PAIR_GROOM_UT_JD" |> convert::parse_f64 |> optionm'::default_value 0.0
+    := bride_date = env::get_environment_variable "PAIR_BRIDE_DATE"
+    := zone_hours = env::get_environment_variable "PAIR_BRIDE_ZONE" |> convert::parse_f64 |> optionm'::default_value 0.0
+    := y : i32 = sm'::substring 0i32 4i32 bride_date |> convert::try_convert |> optionm'::default_value 2000i32
+    := m : i32 = sm'::substring 5i32 2i32 bride_date |> convert::try_convert |> optionm'::default_value 1i32
+    := dd : i32 = sm'::substring 8i32 2i32 bride_date |> convert::try_convert |> optionm'::default_value 1i32
+    ?= env::try_get_environment_variable "SPIRAL_DE440S" |> optionm::bind ephemeris_at ?|
+    | Some d =>
+        ?= civil_date_of (julian_midnight y m dd) ?|
+        | Some c =>
+            ?= instant_day d groom_jd ?|
+            | Some groom =>
+                := zone = zone_offset_of zone_hours
+                := w = window_of c zone
+                := hours : array i32 = arraym::init (dyn 25i32) (\ (k : i32) => k)
+                hours |> arraym::fold (\ (n : i32) (k : i32) => print_slow_hour d groom_jd (window_first w) k + n) 0i32 |> ignore
+                contribution_lines d groom_jd (midnight_of c + 0.5 - zone_hours / 24.0) |> listm::iter console::write_line
+                [ ("his", groom_jd); ("her_noon", midnight_of c + 0.5 - zone_hours / 24.0) ]
+                |> listm::iter (\ (who : string * f64) =>
+                    := name, jd = who
+                    ?= chart_from_file d jd ?|
+                    | Some ch =>
+                        := sun = longitude_of BodySun ch
+                        := moon = longitude_of BodyMoon ch
+                        := rahu = longitude_of BodyRahu ch
+                        := gap = \ (x : f64) => := a = wrap (x - rahu + 180.0) 360.0 - 180.0 in := b = abs a in ? b > 90.0 ?> 180.0 - b |: b
+                        := phase = wrap (moon - sun) 360.0
+                        console::write_line ("PAIR eclipse " ++# name ++# " sun_from_node_deg=" ++#? gap sun ++# " moon_from_node_deg=" ++#? gap moon ++# " moon_minus_sun_deg=" ++#? phase)
+                    | None => ())
+                := start = window_first w
+                ?= chart_from_file d groom_jd |> optionm::bind (\ (ch : chart_positions) => place_at_longitude (longitude_of BodyMoon ch)) ?|
+                | Some his_pada =>
+                    ?= span_over d start (start + 1.0) ?|
+                    | Some s =>
+                        segments s
+                        |> listm::iter (\ (g : moon_segment) =>
+                            ?= moon_place_of_pada (segment_pada g) ?|
+                            | Some her_pada =>
+                                := from_h = (segment_from g - start) * 24.0
+                                := until_h = (segment_until g - start) * 24.0
+                                := points = nadi_points (partners_of her_pada his_pada)
+                                := nak = segment_pada g / 4i32 + 1i32
+                                console::write_line ("PAIR nadi her_nakshatra=" ++#? nak ++# " from_local_h=" ++#? from_h ++# " until_local_h=" ++#? until_h ++# " nadi_points=" ++#? points)
+                            | None => ())
+                        := rows = segments s |> listm::fold (\ (acc : list (f64 * f64 * f64)) (g : moon_segment) => ?= moon_place_of_pada (segment_pada g) ?| | Some her_pada => (classical_kootas () |> listm::fold (\ (t : f64) (score : partners -> f64) => t + score (partners_of her_pada his_pada)) 0.0, (segment_from g - start) * 24.0, (segment_until g - start) * 24.0) :: acc | None => acc) [] |> listm::rev
+                        day_reading::worlds_of rows |> day_reading::reading_of |> optionm::iter (\ (r : day_reading::day_reading) => console::write_line ("PAIR reading " ++# day_reading::reading_text r))
+                    | None => console::write_line "PAIR nadi no-span"
+                | None => console::write_line "PAIR nadi no-groom-pada"
+                ?= day_from_civil d c zone ?|
+                | Some bride_day =>
+                    [ 7.0; 14.0 ]
+                    |> listm::iter (\ (days : f64) =>
+                        ?= tau_of days ?|
+                        | Some t =>
+                            := s = slow_certified t 12i32 bride_day groom
+                            console::write_line ("PAIR slow_certified tau=" ++#? days ++# " interval=" ++# interval_text (slow_low s) (slow_high s))
+                        | None => ())
+                | None => console::write_line "PAIR slow_certified no-day"
+                ?= day_from_civil d c zone |> optionm::bind (\ (bride : day_charts) => scores_of bride groom) ?|
+                | Some p =>
+                    console::write_line (pair_line "PAIR day=zone24" p)
+                    koota_lines (koota_names ()) (kootas_of p) |> listm::iter console::write_line
+                | None => console::write_line "PAIR day=zone24 no-score"
+                ?= day_from_civil d c None |> optionm::bind (\ (bride : day_charts) => scores_of bride groom) ?|
+                | Some p => console::write_line (pair_line "PAIR day=nozone50" p)
+                | None => console::write_line "PAIR day=nozone50 no-score"
+                0i32
+            | None =>
+                console::write_line "PAIR no groom chart"
+                1i32
+        | None =>
+            console::write_line "PAIR bad bride date"
+            1i32
+    | None =>
+        console::write_line "PAIR no de440s"
+        1i32

@@ -1,0 +1,347 @@
+///- --package .
+:# calendar_cycles static =
+    :< testing
+
+:< sm'_operators
+
+:! !! cycle_day = i32
+
+:! !! period = i32
+
+:| cycle_rule =
+    | Periodic : period * i32
+    | EfSheets : period
+    | EfYear
+
+:== cycle = { name : string; family : string; rule : cycle_rule; source : string }
+
+:== cycle_position = { day_in : i32; length : i32; to_next : i32 }
+
+:= cycle_day_of (mjd : i32) : cycle_day = cycle_day mjd
+
+:= cycle_mjd ((cycle_day d) : cycle_day) : i32 = d
+
+:= period_of (n : i32) : option period = ? n > 0i32 ?> Some (period n) |: None
+
+:= period_days ((period n) : period) : i32 = n
+
+:= floor_mod (a : i32) (m : i32) : i32 = ((a % m) + m) % m
+
+:= civil_year_of (mjd : i32) : i32 =
+    := y, _, _ = calendar_axis::ymd (calendar_axis::rd_of_mjd (calendar_axis::mjd_day mjd))
+    y
+
+:= zenith_day_mjd (y : i32) : i32 = calendar_axis::mjd_value (calendar_axis::mjd_of_rd (calendar_axis::rata_die (calendar_axis::fixed_of y 2i32 5i32)))
+
+:| year_boundary =
+    | FixedFifthOfFebruary
+    | ComputedZenith
+
+:= brasilia_latitude () : f64 = 0.0 - 15.7939
+
+:= brasilia_mean_noon_ut_hours () : f64 = 12.0 + 47.8828 / 15.0
+
+:= to_radians (x : f64) : f64 = x * 3.141592653589793 / 180.0
+
+:= arcsine (x : f64) : f64 = math::atan2 x (sqrt (1.0 - x * x))
+
+:= sun_declination (jd : f64) : f64 =
+    := t = (jd - 2451545.0) / 36525.0
+    := l0 = 280.46646 + 36000.76983 * t + 0.0003032 * t * t
+    := m = to_radians (357.52911 + 35999.05029 * t - 0.0001537 * t * t)
+    := c = (1.914602 - 0.004817 * t - 0.000014 * t * t) * sin m + (0.019993 - 0.000101 * t) * sin (2.0 * m) + 0.000289 * sin (3.0 * m)
+    := om = to_radians (125.04 - 1934.136 * t)
+    := lam = to_radians (l0 + c - 0.00569 - 0.00478 * sin om)
+    := eps = to_radians (23.0 + (26.0 + (21.448 - t * (46.815 + t * (0.00059 - t * 0.001813))) / 60.0) / 60.0 + 0.00256 * cos om)
+    arcsine (sin eps * sin lam) * 180.0 / 3.141592653589793
+
+:= jd_at (mjd : i32) (hours_ut : f64) : f64 = (conv mjd : f64) + 2400000.5 + hours_ut / 24.0
+
+:~ ^ bisect_rising (lat : f64) (lo : f64) (hi : f64) (k : i32) : f64 =
+    ? k <= 0i32 ?> lo |: (:= mid = (lo + hi) / 2.0 in ? sun_declination mid < lat ?> bisect_rising lat mid hi (k - 1i32) |: bisect_rising lat lo mid (k - 1i32))
+
+:= zenith_crossing_jd (y : i32) : f64 =
+    := from = calendar_axis::mjd_value (calendar_axis::mjd_of_rd (calendar_axis::rata_die (calendar_axis::fixed_of y 1i32 25i32)))
+    bisect_rising (brasilia_latitude ()) (jd_at from 0.0) (jd_at (from + 21i32) 0.0) 40i32
+
+:= computed_zenith_mjd (y : i32) : i32 =
+    := crossing = zenith_crossing_jd y
+    conv (math::floor (crossing - 2400000.5 - brasilia_mean_noon_ut_hours () / 24.0 + 0.5))
+
+:= year_start_mjd (b : year_boundary) (y : i32) : i32 =
+    ?= b ?|
+    | FixedFifthOfFebruary => zenith_day_mjd y
+    | ComputedZenith => computed_zenith_mjd y
+
+:= ef_span_with (b : year_boundary) (mjd : i32) : i32 * i32 =
+    := y = civil_year_of mjd
+    := here = year_start_mjd b y
+    := start = ? mjd >= here ?> here |: year_start_mjd b (y - 1i32)
+    := next = ? mjd >= here ?> year_start_mjd b (y + 1i32) |: here
+    mjd - start, next - start
+
+:= ef_span (mjd : i32) : i32 * i32 = ef_span_with FixedFifthOfFebruary mjd
+
+:| zenith_day =
+    | CertainZenith : i32
+    | StraddlingZenith : i32 * i32
+
+:= sun_model_error_days () : f64 = 20.0 / 1440.0
+
+:= nearest_noon_day (jd : f64) : i32 = conv (math::floor (jd - 2400000.5 - brasilia_mean_noon_ut_hours () / 24.0 + 0.5))
+
+:= certified_zenith (y : i32) : zenith_day =
+    := crossing = zenith_crossing_jd y
+    := early = nearest_noon_day (crossing - sun_model_error_days ())
+    := late = nearest_noon_day (crossing + sun_model_error_days ())
+    ? early = late ?> CertainZenith early |: StraddlingZenith (early, late)
+
+:= certified_feb_days (y : i32) : list i32 =
+    := feb1 = calendar_axis::mjd_value (calendar_axis::mjd_of_rd (calendar_axis::rata_die (calendar_axis::fixed_of y 2i32 1i32)))
+    ?= certified_zenith y ?|
+    | CertainZenith d => [ d - feb1 + 1i32 ]
+    | StraddlingZenith (a, b) => [ a - feb1 + 1i32; b - feb1 + 1i32 ]
+
+:! !! hydrogen_ticks = f64
+
+:= hydrogen_line_hz () : f64 = 1420405751.768
+
+:= hydrogen_ticks_of_seconds (s : f64) : hydrogen_ticks = hydrogen_ticks (s * hydrogen_line_hz ())
+
+:= seconds_of_hydrogen_ticks ((hydrogen_ticks t) : hydrogen_ticks) : f64 = t / hydrogen_line_hz ()
+
+:= ticks_value ((hydrogen_ticks t) : hydrogen_ticks) : f64 = t
+
+:= w43_tick_seconds () : f64 = 86400.0 / 79507.0
+
+:= periodic_position (p : period) (epoch : i32) (mjd : i32) : cycle_position =
+    := n = period_days p
+    := k = floor_mod (mjd - epoch) n
+    { day_in = k; length = n; to_next = n - k }
+
+:= sheet_position (p : period) (mjd : i32) : cycle_position =
+    := off, len = ef_span mjd
+    := s = period_days p
+    := start = off / s * s
+    := rest = len - start
+    := piece = ? rest < s ?> rest |: s
+    { day_in = off - start; length = piece; to_next = piece - (off - start) }
+
+:= year_position (mjd : i32) : cycle_position =
+    := off, len = ef_span mjd
+    { day_in = off; length = len; to_next = len - off }
+
+:= position_of (c : cycle) (d : cycle_day) : cycle_position =
+    := mjd = cycle_mjd d
+    ?= c::rule ?|
+    | Periodic (p, epoch) => periodic_position p epoch mjd
+    | EfSheets p => sheet_position p mjd
+    | EfYear => year_position mjd
+
+:= progress (p : cycle_position) : f64 = (conv p::day_in : f64) / (conv p::length : f64)
+
+:= maya_creation_mjd () : i32 = 584283i32 - 2400001i32
+
+:= timewave_zero_mjd () : i32 = 56282i32
+
+:= periodic (name : string) (family : string) (days : i32) (epoch : i32) (source : string) : list cycle =
+    period_of days |> optionm::map (\ (p : period) => [ { name = name; family = family; rule = Periodic (p, epoch); source = source } ]) |> optionm'::default_value []
+
+:= maya_cycles () : list cycle =
+    := c = maya_creation_mjd ()
+    := gmt = "Maya Long Count, GMT correlation 584283, boundaries counted from 4 Ajaw 8 Kumk'u (13.0.0.0.0)"
+    [
+        periodic "winal" "Maya" 20i32 c gmt
+        periodic "tun" "Maya" 360i32 c gmt
+        periodic "k'atun" "Maya" 7200i32 c gmt
+        periodic "b'ak'tun" "Maya" 144000i32 c gmt
+        periodic "piktun" "Maya" 2880000i32 c gmt
+        periodic "Tzolk'in (from 1 Imix)" "Maya" 260i32 (c + 101i32) gmt
+        periodic "Haab' (from 0 Pop)" "Maya" 365i32 (c + 17i32) gmt
+        periodic "Calendar Round (from 4 Ajaw 8 Kumk'u)" "Maya" 18980i32 c gmt
+        periodic "Lords of the Night (from G1)" "Maya" 9i32 (c + 1i32) gmt
+    ]
+    |> listm::fold (\ (acc : list cycle) (xs : list cycle) => listm::append acc xs) []
+
+:= w43_cycles () : list cycle =
+    := mjd_src = "W43 MJD variant: the code is the MJD in base 43, so digit k rolls over every 43^k days from MJD 0"
+    := st_src = "W43 Stalingrad variant: day 0 = 1943-02-02 (MJD 30757), digit k rolls over every 43^k days"
+    [
+        periodic "MJD code, last digit" "W43" 43i32 0i32 mjd_src
+        periodic "MJD code, 2 digits" "W43" 1849i32 0i32 mjd_src
+        periodic "MJD code, 3 digits" "W43" 79507i32 0i32 mjd_src
+        periodic "MJD code, 4 digits" "W43" 3418801i32 0i32 mjd_src
+        periodic "Stalingrad code, last digit" "W43" 43i32 30757i32 st_src
+        periodic "Stalingrad code, 2 digits" "W43" 1849i32 30757i32 st_src
+        periodic "Stalingrad code, 3 digits" "W43" 79507i32 30757i32 st_src
+    ]
+    |> listm::fold (\ (acc : list cycle) (xs : list cycle) => listm::append acc xs) []
+
+:= ef574_cycles () : list cycle =
+    := src = "EF574 (Espiral-W): the year starts on 5 February, the Brasilia zenith, as Folha 1 Dia 1; 14 sheets of 26 days, then one Dia-Eixo (two when the span holds 29 February); the year number is that year plus 57400"
+    period_of 26i32
+    |> optionm::map (\ (p : period) => [ { name = "EF574 sheet (folha)"; family = "EF574"; rule = EfSheets p; source = src }; { name = "EF574 year"; family = "EF574"; rule = EfYear; source = src } ])
+    |> optionm'::default_value []
+
+:= timewave_cycles () : list cycle =
+    := z = timewave_zero_mjd ()
+    := src = "Timewave zero (McKenna, Kelley and Meyer data sets in science/apps/timewave): zero day 2012-12-21 = 13.0.0.0.0 under GMT; the wave repeats at 384 x 64^k days, boundaries counted back from zero"
+    [
+        periodic "timewave 6 days (384 / 64)" "Timewave" 6i32 z src
+        periodic "timewave 384 days" "Timewave" 384i32 z src
+        periodic "timewave 24,576 days (384 x 64)" "Timewave" 24576i32 z src
+        periodic "timewave 1,572,864 days (384 x 64^2)" "Timewave" 1572864i32 z src
+        periodic "timewave 100,663,296 days (384 x 64^3)" "Timewave" 100663296i32 z src
+    ]
+    |> listm::fold (\ (acc : list cycle) (xs : list cycle) => listm::append acc xs) []
+
+:= week_cycles () : list cycle = periodic "week (from Monday)" "Civil" 7i32 5i32 "ISO week: MJD 5 = 1858-11-22 was a Monday"
+
+:= standard_cycles () : list cycle =
+    [ maya_cycles (); timewave_cycles (); w43_cycles (); ef574_cycles (); week_cycles () ]
+    |> listm::fold (\ (acc : list cycle) (xs : list cycle) => listm::append acc xs) []
+
+:= position_named (name : string) (d : cycle_day) : option cycle_position =
+    standard_cycles () |> listm::fold (\ (found : option cycle_position) (c : cycle) => ? c::name = name ?> Some (position_of c d) |: found) None
+
+:= day_in_of (name : string) (mjd : i32) : i32 * i32 =
+    ?= position_named name (cycle_day_of mjd) ?|
+    | Some p => p::day_in, p::to_next
+    | None => 0i32 - 1i32, 0i32 - 1i32
+
+:| mark_rule =
+    | MultipleOf : i32 * i32
+    | EndsWith : i32 * i32 * i32
+    | Palindrome : i32
+    | Repdigit : i32
+    | DateDivisible : i32
+    | AnnualDates : list (i32 * i32)
+
+:== day_mark = { name : string; kind : string; glyph : string; rule : mark_rule; source : string }
+
+:~ ^ digits_of (n : i32) (acc : list i32) : list i32 = ? n <= 0i32 ?> acc |: digits_of (n / 43i32) (n % 43i32 :: acc)
+
+:= digits_text (ds : list i32) : string = ds |> listm::fold (\ (acc : string) (x : i32) => acc ++# "," ++# sm'::obj_to_string x) ""
+
+:= is_palindrome (ds : list i32) : bool = listm::length ds >= 3i32 && digits_text ds = digits_text (listm::rev ds)
+
+:= is_repdigit (ds : list i32) : bool =
+    ?= ds ?|
+    | first :: rest => listm::length ds >= 3i32 && (rest |> listm::fold (\ (ok : bool) (x : i32) => ok && x = first) true)
+    | [] => false
+
+:= civil_number (mjd : i32) : i32 =
+    := y, m, d = calendar_axis::ymd (calendar_axis::rd_of_mjd (calendar_axis::mjd_day mjd))
+    y * 10000i32 + m * 100i32 + d
+
+:= month_day_of (mjd : i32) : i32 * i32 =
+    := _, m, d = calendar_axis::ymd (calendar_axis::rd_of_mjd (calendar_axis::mjd_day mjd))
+    m, d
+
+:= on_any_date (dates : list (i32 * i32)) (mjd : i32) : bool =
+    := m, d = month_day_of mjd
+    dates |> listm::fold (\ (hit : bool) ((dm, dd) : i32 * i32) => hit || (dm = m && dd = d)) false
+
+:= marks_day (m : day_mark) (d : cycle_day) : bool =
+    := mjd = cycle_mjd d
+    ?= m::rule ?|
+    | MultipleOf (epoch, modulus) => mjd - epoch > 0i32 && floor_mod (mjd - epoch) modulus = 0i32
+    | AnnualDates dates => on_any_date dates mjd
+    | EndsWith (epoch, value, modulus) => mjd - epoch > 0i32 && floor_mod (mjd - epoch) modulus = value
+    | Palindrome epoch => is_palindrome (digits_of (mjd - epoch) [])
+    | Repdigit epoch => is_repdigit (digits_of (mjd - epoch) [])
+    | DateDivisible k => civil_number mjd >= 0i32 && civil_number mjd % k = 0i32
+
+:~ ^ scan_next (m : day_mark) (mjd : i32) (k : i32) (limit : i32) : option i32 =
+    ? k > limit ?> None |: ? marks_day m (cycle_day_of (mjd + k)) ?> Some k |: scan_next m mjd (k + 1i32) limit
+
+:= days_to_next (m : day_mark) (d : cycle_day) : option i32 =
+    := mjd = cycle_mjd d
+    ?= m::rule ?|
+    | MultipleOf (epoch, modulus) => Some (modulus - floor_mod (mjd - epoch) modulus)
+    | EndsWith (epoch, value, modulus) => := k = floor_mod (value - (mjd - epoch)) modulus in Some (? k = 0i32 ?> modulus |: k)
+    | _ => scan_next m mjd 1i32 4000i32
+
+:= standard_marks () : list day_mark =
+    [
+        { name = "Stalingrad round: the count from 1943-02-02 ends in 0 (GO0, GP0, GQ0)"; kind = "stalingrad-round"; glyph = "⚔"; rule = MultipleOf (30757i32, 43i32); source = "W43 2 audit: Stalingrad-delta multiples of 43, e.g. GO0 on 2026-11-29 and GQ0 on 2027-02-23" }
+        { name = "Stalingrad double round: the count ends in 00, once every 1849 days"; kind = "stalingrad-double"; glyph = "🏛"; rule = MultipleOf (30757i32, 1849i32); source = "W43 Stalingrad variant: two base-43 digits roll over together" }
+        { name = "MJD round: the day code ends in 0"; kind = "mjd-round"; glyph = "◎"; rule = MultipleOf (0i32, 43i32); source = "W43 MJD variant: the last base-43 digit rolls over" }
+        { name = "MJD double round: the day code ends in 00"; kind = "mjd-double"; glyph = "⊚"; rule = MultipleOf (0i32, 1849i32); source = "W43 MJD variant: two digits roll over together, as on X00 = 2025-12-08" }
+        { name = "Victory turn: the day code ends in 43, like W43 = Victory Day 2021"; kind = "victory-turn"; glyph = "🎖"; rule = EndsWith (0i32, 175i32, 1849i32); source = "W43 2 audit: the 1849-day turns, X43 = 2026-06-01 and Y43 = 2031-06-24" }
+        { name = "Mirror day: the day code reads the same backwards"; kind = "mirror"; glyph = "🪞"; rule = Palindrome 0i32; source = "W43 2 audit: palindromic codes" }
+        { name = "Triple day: the day code is one digit three times, like XXX"; kind = "triple"; glyph = "☰"; rule = Repdigit 0i32; source = "W43 2 audit: XXX = 2029-11-29" }
+        { name = "43-folded date: YYYYMMDD divides by 43"; kind = "folded"; glyph = "✳"; rule = DateDivisible 43i32; source = "W43 2 audit: 20261213 and 20270114 are both 0 mod 43" }
+        { name = "Anchor day: 2 February (Stalingrad) or 9 May (Victory Day)"; kind = "anchor"; glyph = "⚓"; rule = AnnualDates [ 2i32, 2i32; 5i32, 9i32 ]; source = "the manuscript's two anchors, 1943-02-02 and W43 = 2021-05-09" }
+        { name = "Codec meeting: on 5 February the day codec equals the year codec"; kind = "codec-meeting"; glyph = "🔗"; rule = AnnualDates [ 2i32, 5i32 ]; source = "w43.spi: the day codec is year + 57364 + day of year, so it meets year + 57400 on day 36" }
+        { name = "Brasilia zenith: 5 February or 5 November, the sun overhead in Brasilia (the metronomo Brasilia)"; kind = "brasilia-zenith"; glyph = "☀"; rule = AnnualDates [ 2i32, 5i32; 11i32, 5i32 ]; source = "EC20251231-pre (EF574 section): the two zenith days as the year's review beats" }
+    ]
+
+:= marks_on (d : cycle_day) : list day_mark = standard_marks () |> listm'::filter (\ (m : day_mark) => marks_day m d)
+
+:= badges_on (mjd : i32) : list day_mark = marks_on (cycle_day_of mjd)
+
+:= kinds_on (mjd : i32) : list string = badges_on mjd |> listm::map (\ (m : day_mark) => m::kind)
+
+:= next_kind (kind : string) (mjd : i32) : option i32 =
+    standard_marks () |> listm::fold (\ (found : option i32) (m : day_mark) => ? m::kind = kind ?> days_to_next m (cycle_day_of mjd) |: found) None
+
+///> rust
+:# the_audit_marks_land_on_their_days =
+    (kinds_on 61373i32, kinds_on 61192i32, kinds_on 62469i32, kinds_on 61387i32, kinds_on 61419i32, kinds_on 61374i32)
+    |> _assert_eq ([ "stalingrad-round" ], [ "victory-turn" ], [ "mirror"; "triple" ], [ "folded" ], [ "folded" ], [])
+
+///> rust
+:# the_new_marks_land_on_anchors_double_rounds_and_the_codec_meeting =
+    (kinds_on 61073i32, kinds_on 61169i32, kinds_on 61076i32, kinds_on 61017i32, kinds_on 62190i32, kinds_on 61349i32)
+    |> _assert_eq ([ "anchor" ], [ "anchor" ], [ "codec-meeting"; "brasilia-zenith" ], [ "mjd-round"; "mjd-double" ], [ "stalingrad-round"; "stalingrad-double" ], [ "brasilia-zenith" ])
+
+///> rust
+:# the_next_mark_is_counted_forward_from_the_day =
+    (next_kind "victory-turn" 61193i32, next_kind "stalingrad-round" 61374i32, next_kind "mirror" 61373i32, next_kind "triple" 61373i32, next_kind "folded" 61388i32, next_kind "stalingrad-round" 61373i32, next_kind "anchor" 61074i32)
+    |> _assert_eq (Some 1848i32, Some 42i32, Some 21i32, Some 1096i32, Some 31i32, Some 43i32, Some 95i32)
+
+///> rust
+:# the_maya_cycles_read_13_0_0_0_0_4_ajaw_3_kankin_on_the_timewave_zero_day =
+    := z = 56282i32
+    (day_in_of "b'ak'tun" z, day_in_of "Tzolk'in (from 1 Imix)" z, day_in_of "Haab' (from 0 Pop)" z, day_in_of "Calendar Round (from 4 Ajaw 8 Kumk'u)" (maya_creation_mjd ()))
+    |> _assert_eq ((0i32, 144000i32), (159i32, 101i32), (263i32, 102i32), (0i32, 18980i32))
+
+///> rust
+:# the_timewave_levels_start_at_zero_and_the_day_before_is_their_last =
+    (day_in_of "timewave 384 days" 56282i32, day_in_of "timewave 384 days" 56281i32, day_in_of "timewave 24,576 days (384 x 64)" 56281i32, day_in_of "timewave 6 days (384 / 64)" 56276i32)
+    |> _assert_eq ((0i32, 384i32), (383i32, 1i32), (24575i32, 1i32), (0i32, 6i32))
+
+///> rust
+:# the_w43_last_digit_of_x8q_is_q_and_17_days_remain =
+    (day_in_of "MJD code, last digit" 61387i32, day_in_of "Stalingrad code, last digit" 61386i32) |> _assert_eq ((26i32, 17i32), (13i32, 30i32))
+
+///> rust
+:# a_certified_zenith_day_names_both_days_when_the_error_bar_straddles =
+    := days = dyn (\ (y : i32) => certified_feb_days y)
+    (days 1943i32, days 1960i32, days 2024i32, days 2025i32, days 2026i32, days 2027i32)
+    |> _assert_eq ([ 6i32 ], [ 6i32 ], [ 5i32; 6i32 ], [ 5i32 ], [ 5i32 ], [ 5i32 ])
+
+///> rust
+:# the_hydrogen_line_counts_seconds_and_the_w43_tick_is_near_a_second =
+    := near = dyn (\ (x : f64) (y : f64) (tol : f64) => (x - y) * (x - y) < tol * tol)
+    (ticks_value (hydrogen_ticks_of_seconds 1.0), near (seconds_of_hydrogen_ticks (hydrogen_ticks_of_seconds 86400.0)) 86400.0 0.000001, near (w43_tick_seconds ()) 1.0867 0.0001)
+    |> _assert_eq (1420405751.768, true, true)
+
+///> rust
+:# the_computed_zenith_is_the_day_whose_noon_is_nearest_the_passage =
+    := feb_day = dyn (\ (b : year_boundary) (y : i32) => year_start_mjd b y - calendar_axis::mjd_value (calendar_axis::mjd_of_rd (calendar_axis::rata_die (calendar_axis::fixed_of y 2i32 1i32))) + 1i32)
+    (feb_day ComputedZenith 1943i32, feb_day ComputedZenith 1960i32, feb_day ComputedZenith 2024i32, feb_day ComputedZenith 2025i32, feb_day ComputedZenith 2026i32, feb_day ComputedZenith 2027i32, feb_day FixedFifthOfFebruary 2024i32)
+    |> _assert_eq (6i32, 6i32, 6i32, 5i32, 5i32, 5i32, 5i32)
+
+///> rust
+:# the_ef574_sheets_count_from_5_february_and_end_in_the_dia_eixo =
+    := at = dyn (\ (y : i32) (m : i32) (d : i32) => day_in_of "EF574 sheet (folha)" (calendar_axis::mjd_value (calendar_axis::mjd_of_rd (calendar_axis::rata_die (calendar_axis::fixed_of y m d)))))
+    := year = dyn (\ (y : i32) (m : i32) (d : i32) => day_in_of "EF574 year" (calendar_axis::mjd_value (calendar_axis::mjd_of_rd (calendar_axis::rata_die (calendar_axis::fixed_of y m d)))))
+    (at 2025i32 12i32 25i32, at 2026i32 2i32 4i32, at 2025i32 2i32 4i32, year 2025i32 2i32 5i32, year 2025i32 2i32 4i32, year 2026i32 1i32 1i32)
+    |> _assert_eq ((11i32, 15i32), (0i32, 1i32), (1i32, 1i32), (0i32, 365i32), (365i32, 1i32), (330i32, 35i32))
+
+///> rust
+:# a_period_must_be_positive_and_every_cycle_has_a_source =
+    (period_of 0i32 |> optionm::map period_days, listm::length (standard_cycles ()), standard_cycles () |> listm::fold (\ (ok : bool) (c : cycle) => ok && sm'::length c::source > 0i32) true)
+    |> _assert_eq (None, 24i32, true)

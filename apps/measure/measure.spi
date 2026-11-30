@@ -1,0 +1,54 @@
+:# measure static =
+    :< testing
+
+:< math
+
+:! degrees = ()
+
+:! radians = ()
+
+:! angle unit = f64
+
+:= in_degrees (x : f64) : angle degrees = angle x
+
+:= in_radians (x : f64) : angle radians = angle x
+
+:= degrees_value ((angle x) : angle degrees) : f64 = x
+
+:= radians_value ((angle x) : angle radians) : f64 = x
+
+:= to_radians ((angle x) : angle degrees) : angle radians = angle (x * pi / 180.0)
+
+:= to_degrees ((angle x) : angle radians) : angle degrees = angle (x * 180.0 / pi)
+
+:= reduced_degrees (x : f64) : f64 =
+    := shifted = x + 180.0
+    := r = shifted - 360.0 * floor (shifted / 360f64) - 180.0
+    ? r = -180.0 ?> 180.0 |: r
+
+:= wrapped_degrees (x : f64) : f64 = ? x > -180.0 && x <= 180.0 ?> x |: reduced_degrees x
+
+:! metres = ()
+
+:! length unit = f64
+
+:= in_metres (x : f64) : length metres = length x
+
+:= metres_value ((length x) : length metres) : f64 = x
+
+///> rust
+:# angles_convert_between_units =
+    degrees_value (to_degrees (to_radians (in_degrees 30f64))) |> _assert_approx_eq None 30f64
+
+///> rust
+:# angles_wrap_into_the_half_open_turn =
+    (wrapped_degrees 190f64, wrapped_degrees -180f64, wrapped_degrees 540f64, wrapped_degrees 0.000000001f64)
+    |> _assert_eq (-170f64, 180f64, 180f64, 0.000000001f64)
+
+///> rust
+:# degrees_are_not_radians fails "Unification" =
+    radians_value (in_degrees 1f64) |> ignore
+
+///> rust
+:# a_length_is_not_an_angle fails "Unification" =
+    degrees_value (in_metres 1f64) |> ignore

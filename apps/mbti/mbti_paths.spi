@@ -1,0 +1,111 @@
+///- --package .
+:# mbti_paths static =
+    :< testing
+
+:< sm'_operators
+:< mbti_core
+:< mbti_beebe
+:< mbti_blocks
+
+:| model_a_slot =
+    | Leading
+    | Creative
+    | Role
+    | Vulnerable
+    | Suggestive
+    | Mobilizing
+    | Ignoring
+    | Demonstrative
+
+:| ring =
+    | Mental
+    | Vital
+
+:| awareness =
+    | Conscious
+    | Shadow
+
+:= slot_of (a : archetype) : model_a_slot =
+    ?= a ?|
+    | Hero => Leading
+    | Parent => Creative
+    | Child => Mobilizing
+    | Anima => Suggestive
+    | Opposing => Ignoring
+    | Critic => Demonstrative
+    | Trickster => Vulnerable
+    | Demon => Role
+
+:= slot_index (s : model_a_slot) : i32 =
+    ?= s ?|
+    | Leading => 0i32
+    | Creative => 1i32
+    | Role => 2i32
+    | Vulnerable => 3i32
+    | Suggestive => 4i32
+    | Mobilizing => 5i32
+    | Ignoring => 6i32
+    | Demonstrative => 7i32
+
+:= block_of_slot (s : model_a_slot) : block =
+    ?= s ?|
+    | Leading => Ego
+    | Creative => Ego
+    | Role => SuperEgo
+    | Vulnerable => SuperEgo
+    | Suggestive => SuperId
+    | Mobilizing => SuperId
+    | Ignoring => Id
+    | Demonstrative => Id
+
+:= ring_of (b : block) : ring =
+    ?= b ?|
+    | Ego => Mental
+    | SuperEgo => Mental
+    | SuperId => Vital
+    | Id => Vital
+
+:= awareness_of (a : archetype) : awareness =
+    ?= a ?|
+    | Hero => Conscious
+    | Parent => Conscious
+    | Child => Conscious
+    | Anima => Conscious
+    | Opposing => Shadow
+    | Critic => Shadow
+    | Trickster => Shadow
+    | Demon => Shadow
+
+:= models_agree (a : archetype) : bool =
+    ?= awareness_of a ?|
+    | Conscious =>
+        ?= ring_of (block_of_slot (slot_of a)) ?|
+        | Mental => !+
+        | Vital => !-
+    | Shadow =>
+        ?= ring_of (block_of_slot (slot_of a)) ?|
+        | Mental => !-
+        | Vital => !+
+
+:= all_archetypes () : list archetype = [ Hero; Parent; Child; Anima; Opposing; Critic; Trickster; Demon ]
+
+:= path_indices () : list i32 = all_archetypes () |> listm::map (\ (a : archetype) => slot_index (slot_of a))
+
+:= disagreements () : list archetype =
+    all_archetypes ()
+    |> listm::fold (\ (acc : list archetype) (a : archetype) => ? models_agree a ?> acc |: a :: acc) []
+    |> listm::rev
+
+:= hits (k : i32) : i32 = path_indices () |> listm::fold (\ (n : i32) (x : i32) => ? x = k ?> n + 1i32 |: n) 0i32
+
+///> rust
+:# the_typed_path_is_the_landed_beebe_to_model_a_permutation =
+    path_indices () |> _assert_eq (beebe_to_model_a ())
+
+///> rust
+:# every_model_a_slot_is_reached_by_exactly_one_archetype =
+    ([ 0i32; 1i32; 2i32; 3i32; 4i32; 5i32; 6i32; 7i32 ] |> listm::map hits) |> _assert_eq [ 1i32; 1i32; 1i32; 1i32; 1i32; 1i32; 1i32; 1i32 ]
+
+///> rust
+:# the_models_disagree_exactly_on_child_anima_trickster_and_demon =
+    disagreements () |> _assert_eq [ Child; Anima; Trickster; Demon ]

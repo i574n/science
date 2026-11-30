@@ -1,0 +1,473 @@
+///- --package .
+:# claims static =
+    :< testing
+
+:< sm'_operators
+:< measure
+:< dragon
+:< dragon_geodesic
+:< w43
+
+:| refutation =
+    | MeasuredUnderModel : f64
+    | HasFactors : u64 * u64 * u64
+    | DoesNotEncodeTo : i32 * string
+    | OnHolidaysByChance : i32 * i32 * f64
+    | NoThreeSymbolRange
+    | NoCertificateAtGramPoint
+    | FewerSignChanges : i32 * i32
+    | WeilNegativeAt : f64
+
+:= refutation_text (r : refutation) : string =
+    ?= r ?|
+    | MeasuredUnderModel km => "measured " ++# sm'::format_fixed 2i32 km ++# " km under the declared model"
+    | HasFactors (n, p, q) => sm'::show n ++# " = " ++# sm'::show p ++# " x " ++# sm'::show q
+    | DoesNotEncodeTo (year, code) => sm'::show year ++# " does not encode to " ++# code
+    | OnHolidaysByChance (k, n, p) =>
+        "k = "
+        ++# sm'::show k
+        ++# " of "
+        ++# sm'::show n
+        ++# " on a statutory holiday; chance alone reaches that with p = "
+        ++# sm'::format_fixed 2i32 p
+    | NoThreeSymbolRange => "the codec has no three-symbol W range"
+    | NoCertificateAtGramPoint => "no certificate at the chosen Gram point"
+    | FewerSignChanges (found, claimed) =>
+        "only " ++# sm'::show found ++# " sign changes of Z, " ++# sm'::show claimed ++# " claimed"
+    | WeilNegativeAt l => "the prime-side Weil functional is negative at support " ++# sm'::format_fixed 2i32 l
+
+:| construction =
+    | ChosenOffset : i32 * i32 * string
+
+:= construction_text (c : construction) : string =
+    ?= c ?|
+    | ChosenOffset (chosen, neighbour, gives) =>
+        "the offset "
+        ++# sm'::show chosen
+        ++# " was chosen for it; offset "
+        ++# sm'::show neighbour
+        ++# " gives "
+        ++# gives
+
+:| verdict =
+    | Holds
+    | HoldsUpTo : f64
+    | Refuted : refutation
+    | ByConstruction : construction
+    | ReportedProof : zeta::reported_proof
+    | NotDetected : claims_null::absence
+    | PerReading : claims_null::readings
+    | ControlFailed
+
+:| earth_model =
+    | MeanSphere
+    | EquatorialSphere
+    | Wgs84Ellipsoid
+
+:== claim = { source : string; statement : string; check : () -> verdict }
+
+:= verdict_of (c : claim) : verdict = c::check ()
+
+:= refuted_text (v : verdict) : string =
+    ?= v ?|
+    | Refuted r => refutation_text r
+    | _ => ""
+
+:= sphere_km (radius_m : f64) (a : position wgs84) (b : position wgs84) : f64 =
+    metres_value (sphere_distance (in_metres radius_m) (assumed_spherical a) (assumed_spherical b)) / 1000f64
+
+:= distance_km (m : earth_model) (a : position wgs84) (b : position wgs84) : f64 =
+    ?= m ?|
+    | MeanSphere => sphere_km 6371000f64 a b
+    | EquatorialSphere => sphere_km 6378137f64 a b
+    | Wgs84Ellipsoid => metres_value (geodesic_length (geodesic_between a b)) / 1000f64
+
+:= within (claimed_km : f64) (tolerance_km : f64) (m : earth_model) (a : position wgs84) (b : position wgs84)
+    : verdict
+    =
+    := measured = distance_km m a b
+    ? abs (measured - claimed_km) <= tolerance_km
+    ?> Holds
+    |: Refuted (MeasuredUnderModel measured)
+
+:= dragon_sirius () : position wgs84 = on_wgs84 -54.84617668588975f64 -16.52124470186522f64
+
+:= dragon_817 () : position wgs84 = on_wgs84 -47.51290175050977f64 -14.50587683730899f64
+
+:= sirius_to_817_measures (m : earth_model) : claim =
+    {
+        source = "dragon catalog: the sirius to 817 line"
+        statement = "the line from dragon/sirius to 817 is 817.69 km long"
+        check = \ () => within 817.69f64 0.05f64 m (dragon_sirius ()) (dragon_817 ())
+    }
+
+:= nineteen_forty_three_is_prime () : claim =
+    {
+        source = "Espiral Comum chat EC20251231"
+        statement = "1943 is prime"
+        check =
+            \ () =>
+                := p = primes::smallest_factor 1943u64
+                ? p = 1943u64 ?> Holds |: Refuted (HasFactors (1943u64, p, 1943u64 / p))
+    }
+
+///> rust
+:# a_distance_claim_holds_only_under_the_model_it_declares =
+    (
+        verdict_of (sirius_to_817_measures Wgs84Ellipsoid),
+        verdict_of (sirius_to_817_measures MeanSphere) |> refuted_text,
+        verdict_of (sirius_to_817_measures EquatorialSphere) |> refuted_text
+    )
+    |> _assert_eq
+        (
+            Holds,
+            "measured 816.96 km under the declared model",
+            "measured 817.88 km under the declared model"
+        )
+
+///> rust
+:# nineteen_forty_three_is_twenty_nine_times_sixty_seven =
+    verdict_of (nineteen_forty_three_is_prime ()) |> _assert_eq (Refuted (HasFactors (1943u64, 29u64, 67u64)))
+
+///> rust
+:# a_distance_needs_a_declared_model fails "Unification" =
+    distance_km (dragon_sirius ()) (dragon_817 ()) |> ignore
+
+:= nineteen_forty_three_is_w43 () : claim =
+    {
+        source = "vault data/dragon/from-des073 (W43 book)"
+        statement = "the year 1943 encodes to W43"
+        check =
+            \ () =>
+                ?= encode (year 1943i32), encode_with (offset 57401i32) (year 1943i32) ?|
+                | Some code, Some shifted ?& code_text code = "W43" =>
+                    ByConstruction (ChosenOffset (57400i32, 57401i32, code_text shifted))
+                | _ => Refuted (DoesNotEncodeTo (1943i32, "W43"))
+    }
+
+///> rust
+:# w43_for_1943_holds_only_by_construction =
+    verdict_of (nineteen_forty_three_is_w43 ())
+    |> _assert_eq (ByConstruction (ChosenOffset (57400i32, 57401i32, "W44")))
+    construction_text (ChosenOffset (57400i32, 57401i32, "W44"))
+    |> _assert_eq "the offset 57400 was chosen for it; offset 57401 gives W44"
+
+:= russian_statutory_holiday (month : i32) (day : i32) : bool =
+    (month = 1i32 && day >= 1i32 && day <= 8i32)
+    || (month = 2i32 && day = 23i32)
+    || (month = 3i32 && day = 8i32)
+    || (month = 5i32 && (day = 1i32 || day = 9i32))
+    || (month = 6i32 && day = 12i32)
+    || (month = 11i32 && day = 4i32)
+
+:= on_a_holiday (m : mjd) : bool =
+    := _, month, day = date_parts (date_of_mjd m)
+    russian_statutory_holiday month day
+
+:~ ^ holidays_between (n : i32) (last : i32) (acc : i32) : i32 =
+    ? n > last ?> acc |: holidays_between (n + 1i32) last (acc + (? on_a_holiday (mjd n) ?> 1i32 |: 0i32))
+
+:= book_codes_besides_w43 () : list string =
+    [ "WB5"; "WBe"; "W4g"; "W58"; "W45"; "W5g"; "W5c"; "W4e"; "W4R"; "W4C"; "W3E"; "W2H"; "W13"; "W5G"; "W56" ]
+
+:= holiday_hit (text : string) : i32 =
+    ?= code_of text ?|
+    | Some c => ? on_a_holiday (mjd_of_code c) ?> 1i32 |: 0i32
+    | None => 0i32
+
+:= book_codes_fall_on_holidays () : claim =
+    {
+        source = "vault W43 book (alphabet's code counts), statutory list frozen as Labour Code art. 112"
+        statement = "the book's W-codes besides W43, read as MJD, fall on Russian statutory holidays beyond chance"
+        check =
+            \ () =>
+                ?= code_of "W00", code_of "Wgg" ?|
+                | Some first, Some last =>
+                    := listed = holidays_between (code_value first) (code_value last) 0i32
+                    := p0 = conv listed / conv (code_value last - code_value first + 1i32)
+                    := codes = book_codes_besides_w43 ()
+                    := n : i32 = listm::length codes
+                    := k = codes |> listm::fold (\ acc text => acc + holiday_hit text) 0i32
+                    := p = claims_null::at_least n k p0
+                    ? p < 0.05f64 ?> Holds |: Refuted (OnHolidaysByChance (k, n, p))
+                | _ => Refuted NoThreeSymbolRange
+    }
+
+///> rust
+:# the_frozen_list_marks_seventy_of_the_three_symbol_w_days =
+    holidays_between 59168i32 61016i32 0i32 |> _assert_eq 70i32
+
+///> rust
+:# the_book_codes_do_not_hide_holiday_dates =
+    verdict_of (book_codes_fall_on_holidays ())
+    |> refuted_text
+    |> _assert_eq "k = 1 of 15 on a statutory holiday; chance alone reaches that with p = 0.44"
+
+:= pinned (name : string) (sha256 : string) : claims_null::content_pin =
+    ?= claims_null::pin_of name sha256 ?|
+    | Some pin => pin
+    | None => failwith "a pin is 64 lowercase hex digits"
+
+:= subtitle_scan (corpus : string) (result : claims_null::content_pin) : claims_null::scan =
+    { corpus = corpus; result = result; observed = 0i32; shifted = { shifts = 20i32; at_or_above = 20i32 } }
+
+:= subtitles_allude_to_coded_years () : claim =
+    {
+        source = "film subtitles in five languages, scanned with a shifted-offset null (alphabet's results, pinned)"
+        statement = "W-codes in film subtitles allude to the years they encode (the code within two lines of its year)"
+        check =
+            \ () =>
+                := ec = pinned "ec-v2-year" "c768175187e06c5502e4db4d5d4656403365aef5d43119148dc297fa66f71550"
+                ?= claims_null::control_of ec 294i32 4.69 0i32 ?|
+                | Some control =>
+                    := rows = pinned "results.jsonl" "c1ae333bd579734df7a72f2bd83fbe4073bfda6ac0796ebe790e9299ebeb55f7"
+                    := pt = pinned "result-pt-v2" "3fcff24337562f37f70e348d7935b62c5bb322352468ade8004c62ee54f1783b"
+                    := en = pinned "result-en-v2" "1790bcb64f1952d16add9e993c13e1cd0a0593250ed18745e1d0fd64f506522f"
+                    NotDetected
+                        {
+                            control = control
+                            alpha = 0.05
+                            scans =
+                                [
+                                    subtitle_scan "ko" rows
+                                    subtitle_scan "pt_br" rows
+                                    subtitle_scan "es" rows
+                                    subtitle_scan "pt" pt
+                                    subtitle_scan "en" en
+                                ]
+                        }
+                | None => ControlFailed
+    }
+
+:= not_detected_text (v : verdict) : string =
+    ?= v ?|
+    | NotDetected a => claims_null::absence_text a
+    | _ => ""
+
+///> rust
+:# subtitle_codes_are_not_detected_as_year_allusions_and_that_is_not_a_refutation =
+    verdict_of (subtitles_allude_to_coded_years ())
+    |> not_detected_text
+    |> _assert_eq
+        (
+            "not detected: 0 hits over 5 scans, smallest shifted-offset p = 1.00, Holm rejects 0 of 5; "
+            ^^ "the positive control ec-v2-year shows 294 against a null mean of 4.7"
+        )
+
+///> rust
+:# a_negative_cannot_cite_a_forged_control fails "does not have the key: positive_control" =
+    := pin = pinned "ec-v1" "ee8df7f4af26eb5fc99760a37b2ea0fa99971f7aa2215301f847d324189ae7f9"
+    claims_null::positive_control (pin, 294i32, 1.7) |> ignore
+
+///> rust
+:# a_pin_cannot_be_forged_outside_its_module fails "does not have the key: content_pin" =
+    claims_null::content_pin ("ec-v1", "not a hash") |> ignore
+
+:= two_digits (n : i32) : string = ? n < 10i32 ?> "0" ++# sm'::show n |: sm'::show n
+
+:= iso_date (d : date) : string =
+    := y, m, dd = date_parts d
+    sm'::show y ++# "-" ++# two_digits m ++# "-" ++# two_digits dd
+
+:= unix_day (c : code) : date = date_of_mjd (mjd (code_value c + 40587i32))
+
+:= last_release_year () : i32 = 2026i32
+
+:= unix_day_outcome () : claims_null::reading_outcome =
+    := empty = { shifts = 200i32; at_or_above = 200i32 }
+    ?= code_of "W30", code_of "W6g" ?|
+    | Some first, Some last =>
+        := y, _, _ = date_parts (unix_day first)
+        := span = iso_date (unix_day first) ++# ".." ++# iso_date (unix_day last)
+        ? y > last_release_year ()
+        ?> claims_null::NotApplicable ("unix day", "decodes to " ++# span ++# ", after every release")
+        |: claims_null::Measured { reading = "unix day"; units = 0i32; observed = 0i32; bar = 0i32; shifted = empty }
+    | _ => claims_null::Measured { reading = "unix day"; units = 0i32; observed = 0i32; bar = 0i32; shifted = empty }
+
+:= measured_reading
+    (name : string) (units : i32) (observed : i32) (bar : i32) (above : i32)
+    : claims_null::reading_outcome
+    =
+    := shifted = { shifts = 200i32; at_or_above = above }
+    claims_null::Measured { reading = name; units = units; observed = observed; bar = bar; shifted = shifted }
+
+:= ec_year_pin () : claims_null::content_pin =
+    pinned "ec-v2-year" "c768175187e06c5502e4db4d5d4656403365aef5d43119148dc297fa66f71550"
+
+:= release_rule_v1 () : claims_null::power_rule = claims_null::DetectionPossible
+
+:= release_rule_v2 () : claims_null::power_rule =
+    claims_null::PowerAtLeast ({ source = ec_year_pin (); hits = 294i32; uses = 730i32 }, 0.8)
+
+:= lyric_codes_date_their_release_under (rule : claims_null::power_rule) : claim =
+    {
+        source =
+            (
+                "Genius lyrics joined to MusicBrainz release groups (JSON dump 20261121-001001), "
+                ^^ "pre-registered before the join (alphabet's run, pinned)"
+            )
+        statement = "a W-code in a song's lyric encodes the song's release date or year"
+        check =
+            \ () =>
+                := ec = ec_year_pin ()
+                := joined =
+                    pinned "w43-release-xref-v1" "034af66ee992e268e787e6a356991be828455bc3524e3e05477f908226c9ffba"
+                := year_label = "year in " ++# claims_null::pin_name joined
+                ?= claims_null::control_of ec 294i32 4.69 0i32 ?|
+                | Some control =>
+                    PerReading
+                        {
+                            control = control
+                            rule = rule
+                            alpha = 0.05
+                            outcomes =
+                                [
+                                    measured_reading year_label 40i32 0i32 8i32 200i32
+                                    measured_reading "mjd" 2i32 0i32 1i32 200i32
+                                    measured_reading "day code" 2i32 0i32 1i32 200i32
+                                    unix_day_outcome ()
+                                ]
+                        }
+                | None => ControlFailed
+    }
+
+:= per_reading_text (v : verdict) : string =
+    ?= v ?|
+    | PerReading r => claims_null::readings_text r
+    | _ => ""
+
+///> rust
+:# under_the_v2_power_rule_only_the_year_reading_tested_anything =
+    verdict_of (lyric_codes_date_their_release_under (release_rule_v2 ()))
+    |> per_reading_text
+    |> _assert_eq
+        (
+            "year in w43-release-xref-v1: not detected (0 of 40, shift max 8, p = 1.00, power 0.99); "
+            ++# "mjd: underpowered (0 of 2, shift max 1, p = 1.00, power 0.16); "
+            ++# "day code: underpowered (0 of 2, shift max 1, p = 1.00, power 0.16); "
+            ++# "unix day: not applicable, decodes to 2132-05-08..2132-10-26, after every release; "
+            ++# "Holm rejects 0 of 1; the positive control ec-v2-year shows 294 against a null mean of 4.7"
+        )
+
+///> rust
+:# lyric_codes_are_not_detected_as_release_dates_reading_by_reading =
+    verdict_of (lyric_codes_date_their_release_under (release_rule_v1 ()))
+    |> per_reading_text
+    |> _assert_eq
+        (
+            "year in w43-release-xref-v1: not detected (0 of 40, shift max 8, p = 1.00); "
+            ++# "mjd: not detected (0 of 2, shift max 1, p = 1.00); "
+            ++# "day code: not detected (0 of 2, shift max 1, p = 1.00); "
+            ++# "unix day: not applicable, decodes to 2132-05-08..2132-10-26, after every release; "
+            ++# "Holm rejects 0 of 3; the positive control ec-v2-year shows 294 against a null mean of 4.7"
+        )
+
+:= certified_gram_index () = zeta::good_point_above 138060i32 100000.0
+
+:= riemann_hypothesis_remark () : claim =
+    {
+        source = "alpo.ge/remark.pdf (2026-11-20); Lean artifact in oort corpus under its sha256"
+        statement = "every nontrivial zero of zeta lies on Re s = 1/2"
+        check = \ () => ReportedProof (zeta::remark_reported_proof ())
+    }
+
+:= zeros_on_the_line_here () : claim =
+    {
+        source = "Turing and Rosser certification over Euler-Maclaurin zeta, computed here"
+        statement = "every zero of zeta up to the certified Gram point lies on Re s = 1/2"
+        check =
+            \ () =>
+                ?= zeta::certify_critical_line (certified_gram_index ()) 3i32 ?|
+                | Some certificate => HoldsUpTo (zeta::certificate_height certificate)
+                | None => Refuted NoCertificateAtGramPoint
+    }
+
+:= holds_beyond (floor : f64) (v : verdict) : bool =
+    ?= v ?|
+    | HoldsUpTo height => height >= floor
+    | _ => !-
+
+///> rust
+:# the_announced_rh_is_a_reported_proof_and_holds_here_up_to_the_certified_height =
+    ?= verdict_of (riemann_hypothesis_remark ()) ?|
+    | ReportedProof proof =>
+        := artifact = "9631b4f020199e580ba86178cb56c6e9b09f690c2369a80dc4334aa93f49c7fc"
+        (zeta::reported_artifact proof, zeta::reported_checkers proof)
+        |> _assert_eq (artifact, [ zeta::LeanKernelReplay; zeta::NanoDa ])
+    | _ => failwith "the remark verdict names the artifact its source reports"
+    (verdict_of (zeros_on_the_line_here ()) |> holds_beyond 100000.0) |> _assert_eq !+
+
+///> rust
+:# a_reported_proof_is_not_free_text fails "(reported_proof : *)" =
+    ReportedProof "two kernels accept it" |> ignore
+
+///> rust
+:# a_reported_proof_cannot_be_forged_outside_zeta fails "does not have the key: reported_proof" =
+    zeta::reported_proof ("0", "riemannHypothesis : RiemannHypothesis", [ zeta::NanoDa ]) |> ignore
+
+///> rust
+:# a_good_gram_point_cannot_be_forged_outside_zeta fails "does not have the key: good_gram_point" =
+    zeta::good_gram_point 138068i32 |> ignore
+
+///> rust
+:# a_refutation_renders_its_old_text_from_typed_fields =
+    (
+        refutation_text (HasFactors (1943u64, 29u64, 67u64)),
+        refutation_text (DoesNotEncodeTo (1943i32, "W43")),
+        refutation_text NoCertificateAtGramPoint
+    )
+    |> _assert_eq (
+        "1943 = 29 x 67",
+        "1943 does not encode to W43",
+        "no certificate at the chosen Gram point"
+    )
+
+///> rust
+:# a_refutation_is_not_free_text fails "Unification" =
+    Refuted "measured 1 km" |> ignore
+
+:= dirichlet_zeros_on_the_line (chi : zeta_dirichlet::primitive_character) (top : f64) (count : i32) : claim =
+    {
+        source = "alpo.ge remark (GRH announced); counts as LMFDB and mpmath give them"
+        statement =
+            "at least " ++# sm'::show count ++# " zeros of L(s, " ++# zeta_dirichlet::character_label chi
+            ++# ") lie on Re s = 1/2 with 0 < Im s <= " ++# sm'::format_fixed 0i32 top
+        check =
+            \ () =>
+                := found = zeta_dirichlet::l_zeros_up_to chi top
+                ? found >= count ?> Holds |: Refuted (FewerSignChanges (found, count))
+    }
+
+///> rust
+:# grh_shadows_hold_as_lower_bounds_from_sign_changes_of_the_rotated_z =
+    (
+        verdict_of (dirichlet_zeros_on_the_line zeta_dirichlet::ChiThree 50.0 17i32),
+        verdict_of (dirichlet_zeros_on_the_line zeta_dirichlet::ChiFour 50.0 20i32),
+        verdict_of (dirichlet_zeros_on_the_line zeta_dirichlet::ChiFiveQuartic 30.0 10i32),
+        verdict_of (dirichlet_zeros_on_the_line zeta_dirichlet::ChiFiveQuartic 30.0 11i32)
+    )
+    |> _assert_eq (Holds, Holds, Holds, Refuted (FewerSignChanges (10i32, 11i32)))
+    := quartic = dirichlet_zeros_on_the_line zeta_dirichlet::ChiFiveQuartic 30.0 10i32
+    quartic::statement
+    |> _assert_eq "at least 10 zeros of L(s, the quartic character mod 5) lie on Re s = 1/2 with 0 < Im s <= 30"
+
+:~ first_negative_weil (found : option f64) (l : f64) : option f64 =
+    ?= found ?|
+    | Some _ => found
+    | None => ? zeta::weil_right l > 0.0 ?> None |: Some l
+
+:= weil_positive_on_fejer_kernels () : claim =
+    {
+        source = "alpo.ge remark, step 4 (Guinand-Weil sign); Weil's criterion"
+        statement =
+            "the prime-side Weil functional of the Fejer kernel is positive for every support l in 0.5, 1, 1.5, 2, "
+            ^^ "2.5, 3, 3.5, 4, 5, 6, 7, 8"
+        check = \ () =>
+            ?= zeta_weil::fejer_supports () |> listm::fold first_negative_weil None ?|
+            | None => Holds
+            | Some l => Refuted (WeilNegativeAt l)
+    }
+
+///> rust
+:# weil_positivity_holds_on_the_stated_fejer_family =
+    verdict_of (weil_positive_on_fejer_kernels ()) |> _assert_eq Holds

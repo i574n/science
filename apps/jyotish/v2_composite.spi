@@ -1,0 +1,48 @@
+///- --package .
+:# v2_composite static =
+    :< testing
+
+:< sm'_operators
+
+:! !! component_z = f64
+
+:! !! composite_weight = f64
+
+:! !! one_day_change = f64
+
+:! !! composite_score = { value : f64; classical_part : f64; sky_part : f64 }
+
+:= composite_weight_of (w : f64) : option composite_weight = ? w >= 0.0 && w <= 1.0 ?> Some (composite_weight w) |: None
+
+:= frozen_weight () : option composite_weight = composite_weight_of 0.6
+
+:= z_of (value : f64) (mean : f64) (sd : f64) : option component_z = ? sd > 0.0 ?> Some (component_z ((value - mean) / sd)) |: None
+
+:= day_change_of (sd_units : f64) : option one_day_change = ? sd_units >= 0.0 ?> Some (one_day_change sd_units) |: None
+
+:= composite ((composite_weight w) : composite_weight) ((component_z c) : component_z) ((component_z s) : component_z) : composite_score =
+    composite_score { value = w * c + (1.0 - w) * s; classical_part = w * c; sky_part = (1.0 - w) * s }
+
+:= composite_value ((composite_score x) : composite_score) : f64 = x::value
+
+:= stability_bound ((composite_weight w) : composite_weight) ((one_day_change c) : one_day_change) ((one_day_change s) : one_day_change) : one_day_change =
+    one_day_change (sqrt (w * w * c * c + (1.0 - w) * (1.0 - w) * s * s))
+
+:= change_value ((one_day_change c) : one_day_change) : f64 = c
+
+///> rust
+:# the_frozen_weight_mixes_six_tenths_classical_and_four_tenths_sky =
+    frozen_weight ()
+    |> optionm::bind (\ (w : composite_weight) => z_of 2.0 0.0 1.0 |> optionm::bind (\ (c : component_z) => z_of 0.0 1.0 1.0 |> optionm::map (\ (s : component_z) => composite_value (composite w c s))))
+    |> optionm::map (\ (v : f64) => (v - 0.8) * (v - 0.8) < 0.000000000001)
+    |> _assert_eq (Some true)
+
+///> rust
+:# a_weight_outside_zero_to_one_and_a_zero_spread_are_refused =
+    (composite_weight_of 1.2 |> optionm::map (\ (_ : composite_weight) => 1i32), z_of 1.0 0.0 0.0 |> optionm::map (\ (_ : component_z) => 1i32)) |> _assert_eq (None, None)
+
+///> rust
+:# with_a_steady_sky_the_bound_is_the_weighted_classical_change =
+    composite_weight_of 0.6
+    |> optionm::bind (\ (w : composite_weight) => day_change_of 1.0 |> optionm::bind (\ (c : one_day_change) => day_change_of 0.0 |> optionm::map (\ (s : one_day_change) => change_value (stability_bound w c s))))
+    |> _assert_eq (Some 0.6)

@@ -1,0 +1,67 @@
+///- --package .
+:# ayanamsa_model static =
+    :< testing
+
+:< sm'_operators
+:< astro
+:< jyotish
+
+:| ayanamsa_kind =
+    | LahiriSwissEphemeris
+    | LahiriProvisional
+
+:! !! ayanamsa_value = { kind : ayanamsa_kind; degrees : f64 }
+
+:= general_precession_degrees (jd : f64) : f64 =
+    := t = (jd - 2451545.0) / 36525.0
+    (
+        5028.796195 * t
+        + 1.1054348 * t * t
+        + 0.00007964 * t * t * t
+        - 0.000023857 * t * t * t * t
+        - 0.0000000383 * t * t * t * t * t
+    )
+    / 3600.0
+
+:= lahiri_at_j2000 () : f64 = 23.857092482
+
+:= ayanamsa_of (k : ayanamsa_kind) (jd : f64) : ayanamsa_value =
+    ?= k ?|
+    | LahiriSwissEphemeris => ayanamsa_value { kind = k; degrees = lahiri_at_j2000 () + general_precession_degrees jd }
+    | LahiriProvisional => ayanamsa_value { kind = k; degrees = ayanamsa_degrees (lahiri_provisional jd) }
+
+:= ayanamsa_degrees_of ((ayanamsa_value a) : ayanamsa_value) : f64 = a::degrees
+
+:= sidereal_with (a : ayanamsa_value) (t : tropical_longitude) : sidereal_longitude =
+    sidereal_longitude (wrap (tropical_value t - ayanamsa_degrees_of a) 360.0)
+
+:= swe_rows () : list (f64 * f64) =
+    [
+        2618218.935295, 30.237881125
+        2299357.403018, 18.042051732
+        2301228.865687, 18.113495051
+        2373814.000310, 20.885683714
+        2356658.568839, 20.230260759
+        2510003.319256, 26.093600345
+        2429969.982599, 23.032069260
+        2519671.272711, 26.463630099
+    ]
+
+:~ ^ worst_gap (k : ayanamsa_kind) (rows : list (f64 * f64)) (worst : f64) : f64 =
+    ?= rows ?|
+    | (jd, ref) :: rest =>
+        := gap = abs (ayanamsa_degrees_of (ayanamsa_of k jd) - ref) * 3600.0
+        worst_gap k rest (? gap > worst ?> gap |: worst)
+    | [] => worst
+
+///> rust
+:# lahiri_matches_swiss_ephemeris_within_a_hundredth_of_an_arcsecond_over_1550_to_2650 =
+    (worst_gap LahiriSwissEphemeris (swe_rows ()) 0.0 < 0.01) |> _assert_eq !+
+
+///> rust
+:# the_provisional_linear_lahiri_misses_by_more_than_ten_arcseconds =
+    (worst_gap LahiriProvisional (swe_rows ()) 0.0 > 10.0) |> _assert_eq !+
+
+///> rust
+:# a_bare_degree_is_not_an_ayanamsa_value fails "(ayanamsa_value : *)" =
+    sidereal_with 23.85 (tropical_longitude 10.0) |> ignore

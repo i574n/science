@@ -1,0 +1,226 @@
+///- --package .
+:# mbti_core static =
+    :< testing
+
+:< sm'_operators
+
+:| attitude =
+    | Extraverted
+    | Introverted
+
+:| process =
+    | Sensing
+    | Intuition
+    | Thinking
+    | Feeling
+
+:| lifestyle =
+    | Judging
+    | Perceiving
+
+:! !! cognitive_function = { process : process; attitude : attitude }
+
+:! !! mbti_type = { energy : attitude; perceiving : process; judging : process; lifestyle : lifestyle }
+
+:! !! function_stack = { owner : mbti_type; functions : list cognitive_function }
+
+:= attitude_rank (a : attitude) : i32 =
+    ?= a ?|
+    | Extraverted => 0i32
+    | Introverted => 1i32
+
+:= process_rank (p : process) : i32 =
+    ?= p ?|
+    | Sensing => 0i32
+    | Intuition => 1i32
+    | Thinking => 2i32
+    | Feeling => 3i32
+
+:= is_perceiving (p : process) : bool = process_rank p < 2i32
+
+:= flip_attitude (a : attitude) : attitude =
+    ?= a ?|
+    | Extraverted => Introverted
+    | Introverted => Extraverted
+
+:= opposite_process (p : process) : process =
+    ?= p ?|
+    | Sensing => Intuition
+    | Intuition => Sensing
+    | Thinking => Feeling
+    | Feeling => Thinking
+
+:= flip_lifestyle (l : lifestyle) : lifestyle =
+    ?= l ?|
+    | Judging => Perceiving
+    | Perceiving => Judging
+
+:= function_of (p : process) (a : attitude) : cognitive_function = cognitive_function { process = p; attitude = a }
+
+:= function_rank ((cognitive_function f) : cognitive_function) : i32 =
+    process_rank f::process * 2i32 + attitude_rank f::attitude
+
+:= function_name ((cognitive_function f) : cognitive_function) : string =
+    := letter =
+        ?= f::process ?|
+        | Sensing => "S"
+        | Intuition => "N"
+        | Thinking => "T"
+        | Feeling => "F"
+    := side =
+        ?= f::attitude ?|
+        | Extraverted => "e"
+        | Introverted => "i"
+    letter ++# side
+
+:= type_of (energy : attitude) (perceiving : process) (judging : process) (l : lifestyle) : option mbti_type =
+    := sound = is_perceiving perceiving && process_rank judging >= 2i32
+    ? sound ?> Some (mbti_type { energy = energy; perceiving = perceiving; judging = judging; lifestyle = l }) |: None
+
+:= type_name ((mbti_type t) : mbti_type) : string =
+    := e = ? attitude_rank t::energy = 0i32 ?> "E" |: "I"
+    := s = ? process_rank t::perceiving = 0i32 ?> "S" |: "N"
+    := j = ? process_rank t::judging = 2i32 ?> "T" |: "F"
+    := l =
+        ?= t::lifestyle ?|
+        | Judging => "J"
+        | Perceiving => "P"
+    e ++# s ++# j ++# l
+
+:= extraverted_process ((mbti_type t) : mbti_type) : process =
+    ?= t::lifestyle ?|
+    | Judging => t::judging
+    | Perceiving => t::perceiving
+
+:= introverted_process ((mbti_type t) : mbti_type) : process =
+    ?= t::lifestyle ?|
+    | Judging => t::perceiving
+    | Perceiving => t::judging
+
+:= energy_of ((mbti_type t) : mbti_type) : attitude = t::energy
+
+:= grant_stack (t : mbti_type) : function_stack =
+    := e = energy_of t
+    := dominant_process = ? attitude_rank e = 0i32 ?> extraverted_process t |: introverted_process t
+    := auxiliary_process = ? attitude_rank e = 0i32 ?> introverted_process t |: extraverted_process t
+    := dominant = function_of dominant_process e
+    := auxiliary = function_of auxiliary_process (flip_attitude e)
+    := tertiary = function_of (opposite_process auxiliary_process) e
+    := inferior = function_of (opposite_process dominant_process) (flip_attitude e)
+    function_stack { owner = t; functions = [ dominant; auxiliary; tertiary; inferior ] }
+
+:= shadow_of ((cognitive_function f) : cognitive_function) : cognitive_function =
+    function_of f::process (flip_attitude f::attitude)
+
+:= functions_of ((function_stack s) : function_stack) : list cognitive_function = s::functions
+
+:= beebe_stack (t : mbti_type) : function_stack =
+    := first_four = functions_of (grant_stack t)
+    function_stack { owner = t; functions = listm::append first_four (first_four |> listm::map shadow_of) }
+
+:= stack_names (s : function_stack) : string =
+    functions_of s |> listm::map function_name |> listm::fold (\ (acc : string) (n : string) => acc ++# n) ""
+
+:= flip_energy ((mbti_type t) : mbti_type) : mbti_type =
+    := e = flip_attitude t::energy
+    mbti_type { energy = e; perceiving = t::perceiving; judging = t::judging; lifestyle = t::lifestyle }
+
+:= flip_energy_and_lifestyle ((mbti_type t) : mbti_type) : mbti_type =
+    := e = flip_attitude t::energy
+    mbti_type { energy = e; perceiving = t::perceiving; judging = t::judging; lifestyle = flip_lifestyle t::lifestyle }
+
+:= flip_all ((mbti_type t) : mbti_type) : mbti_type =
+    := e = flip_attitude t::energy
+    := p = opposite_process t::perceiving
+    := j = opposite_process t::judging
+    mbti_type { energy = e; perceiving = p; judging = j; lifestyle = flip_lifestyle t::lifestyle }
+
+:= keep_type (acc : list mbti_type) (o : option mbti_type) : list mbti_type =
+    ?= o ?|
+    | Some t => t :: acc
+    | None => acc
+
+:= all_types () : list mbti_type =
+    := energies = [ Extraverted; Introverted ]
+    := build = \ (e : attitude) (p : process) (j : process) (l : lifestyle) => type_of e p j l
+    energies
+    |> listm::map (\ (e : attitude) =>
+        [ Sensing; Intuition ]
+        |> listm::map (\ (p : process) =>
+            [ Thinking; Feeling ]
+            |> listm::map (\ (j : process) => [ Judging; Perceiving ] |> listm::map (build e p j))
+            |> listm::concat)
+        |> listm::concat)
+    |> listm::concat
+    |> listm::fold (\ (acc : list mbti_type) (o : option mbti_type) =>
+        ?= o ?|
+        | Some t => t :: acc
+        | None => acc) []
+
+:= for_every (holds : mbti_type -> bool) : bool =
+    all_types () |> listm::fold (\ (ok : bool) (t : mbti_type) => ok && holds t) !+
+
+:= ranks_of (s : function_stack) : list i32 = functions_of s |> listm::map function_rank
+
+:~ ^ nth_rank (xs : list i32) (k : i32) : i32 =
+    ?= xs ?|
+    | x :: rest => ? k <= 0i32 ?> x |: nth_rank rest (k - 1i32)
+    | [] => -1i32
+
+:= nth_function (s : function_stack) (k : i32) : i32 = nth_rank (ranks_of s) k
+
+:= named (name : string) : bool =
+    all_types () |> listm::fold (\ (ok : bool) (t : mbti_type) => ok || type_name t = name) !-
+
+:= stack_if (name : string) (acc : string) (t : mbti_type) : string =
+    ? type_name t = name ?> stack_names (grant_stack t) |: acc
+
+:= stack_of_name (name : string) : string = all_types () |> listm::fold (stack_if name) ""
+
+///> rust
+:# the_cube_has_sixteen_distinct_types =
+    := count : i32 = listm::length (all_types ())
+    (count, named "ENTP", named "ISFJ", named "INTJ") |> _assert_eq (16i32, !+, !+, !+)
+
+///> rust
+:# grant_stacks_match_the_published_ones =
+    (stack_of_name "ENTP", stack_of_name "INTJ", stack_of_name "ISFJ", stack_of_name "ESFP")
+    |> _assert_eq ("NeTiFeSi", "NiTeFiSe", "SiFeTiNe", "SeFiTeNi")
+
+///> rust
+:# flipping_energy_swaps_dominant_and_auxiliary_for_every_type =
+    for_every (\ (t : mbti_type) =>
+        := a = grant_stack t
+        := b = grant_stack (flip_energy t)
+        nth_function a 0i32 = nth_function b 1i32 && nth_function a 1i32 = nth_function b 0i32)
+    |> _assert_eq !+
+
+///> rust
+:# flipping_energy_and_lifestyle_flips_every_attitude_for_every_type =
+    for_every (\ (t : mbti_type) =>
+        := shadows = functions_of (grant_stack t) |> listm::map shadow_of |> listm::map function_rank
+        shadows = ranks_of (grant_stack (flip_energy_and_lifestyle t)))
+    |> _assert_eq !+
+
+///> rust
+:# flipping_all_four_letters_reverses_the_stack_for_every_type =
+    for_every (\ (t : mbti_type) => listm::rev (ranks_of (grant_stack t)) = ranks_of (grant_stack (flip_all t)))
+    |> _assert_eq !+
+
+///> rust
+:# every_beebe_stack_uses_all_eight_functions_once =
+    for_every (\ (t : mbti_type) =>
+        := ranks = ranks_of (beebe_stack t)
+        := seen =
+            [ 0i32; 1i32; 2i32; 3i32; 4i32; 5i32; 6i32; 7i32 ]
+            |> listm::map (\ (r : i32) => ranks |> listm::fold (\ (n : i32) (x : i32) => ? x = r ?> n + 1i32 |: n) 0i32)
+        seen = [ 1i32; 1i32; 1i32; 1i32; 1i32; 1i32; 1i32; 1i32 ])
+    |> _assert_eq !+
+
+///> rust
+:# two_perceiving_processes_are_not_a_type =
+    (type_of Extraverted Sensing Intuition Judging |> optionm::map type_name) |> _assert_eq None
+
+///> rust
+:# a_bare_list_of_functions_is_not_a_stack fails "(function_stack : *)" =
+    stack_names [] |> ignore

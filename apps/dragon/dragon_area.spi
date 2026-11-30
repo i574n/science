@@ -1,0 +1,299 @@
+///- --package .
+:# dragon_area static =
+    :< testing
+
+:< math
+:< measure
+:< dragon
+:< dragon_geodesic
+
+:== square_metres = dimension::dimension 2 0 0 0
+
+:= authalic_c2_of (ell : ellipsoid_shape) : f64 =
+    := e = sqrt (ecc2_of ell)
+    (axis_of ell * axis_of ell + axis_b_of ell * axis_b_of ell * atanh e / e) / 2f64
+
+:= authalic_c2 () : f64 = authalic_c2_of (wgs84_ellipsoid ())
+
+:= ellipsoid_area_value_of (ell : ellipsoid_shape) : f64 = 4f64 * pi * authalic_c2_of ell
+
+:= ellipsoid_area_value () : f64 = ellipsoid_area_value_of (wgs84_ellipsoid ())
+
+:= ellipsoid_area () : square_metres = dimension::of_value (ellipsoid_area_value ())
+
+:= c4_series_on (n : f64) (eps : f64) : list f64 =
+    := k0 = 97f64 / 15015f64
+    := k1 = (1088f64 * n + 156f64) / 45045f64
+    := k2 = ((-224f64 * n - 4784f64) * n + 1573f64) / 45045f64
+    := k3 = (((-10656f64 * n + 14144f64) * n - 4576f64) * n - 858f64) / 45045f64
+    := k4 = ((((64f64 * n + 624f64) * n - 4576f64) * n + 6864f64) * n - 3003f64) / 15015f64
+    := k5 = (((((100f64 * n + 208f64) * n + 572f64) * n + 3432f64) * n - 12012f64) * n + 30030f64) / 45045f64
+    := k6 = 1f64 / 9009f64
+    := k7 = (-2944f64 * n + 468f64) / 135135f64
+    := k8 = ((5792f64 * n + 1040f64) * n - 1287f64) / 135135f64
+    := k9 = (((5952f64 * n - 11648f64) * n + 9152f64) * n - 2574f64) / 135135f64
+    := k10 = ((((-64f64 * n - 624f64) * n + 4576f64) * n - 6864f64) * n + 3003f64) / 135135f64
+    := k11 = 8f64 / 10725f64
+    := k12 = (1856f64 * n - 936f64) / 225225f64
+    := k13 = ((-8448f64 * n + 4992f64) * n - 1144f64) / 225225f64
+    := k14 = (((-1440f64 * n + 4160f64) * n - 4576f64) * n + 1716f64) / 225225f64
+    := k15 = -136f64 / 63063f64
+    := k16 = (1024f64 * n - 208f64) / 105105f64
+    := k17 = ((3584f64 * n - 3328f64) * n + 1144f64) / 315315f64
+    := k18 = -128f64 / 135135f64
+    := k19 = (-2560f64 * n + 832f64) / 405405f64
+    := k20 = 128f64 / 99099f64
+    [
+        eps * eps * eps * eps * eps * k20
+        eps * eps * eps * eps * (k18 * eps + k19)
+        eps * eps * eps * ((k15 * eps + k16) * eps + k17)
+        eps * eps * (((k11 * eps + k12) * eps + k13) * eps + k14)
+        eps * ((((k6 * eps + k7) * eps + k8) * eps + k9) * eps + k10)
+        ((((k0 * eps + k1) * eps + k2) * eps + k3) * eps + k4) * eps + k5
+    ]
+
+:= c4_series (eps : f64) : list f64 = c4_series_on (third_flat ()) eps
+
+:== ends = { sbet1 : f64; cbet1 : f64; sbet2 : f64; cbet2 : f64; salp1 : f64; calp1 : f64; salp2 : f64; calp2 : f64 }
+
+:= series_area_on (ell : ellipsoid_shape) (e : ends) : f64 =
+    := salp0 = e::salp1 * e::cbet1
+    := calp0 = hypot e::calp1 (e::salp1 * e::sbet1)
+    ? calp0 = 0f64 || salp0 = 0f64
+    ?> 0f64
+    |:
+        := ssig1, csig1 = normalized2 e::sbet1 (e::calp1 * e::cbet1)
+        := ssig2, csig2 = normalized2 e::sbet2 (e::calp2 * e::cbet2)
+        := k2 = calp0 * calp0 * ecc2_prime_of ell
+        := eps = k2 / (2f64 * (1f64 + sqrt (1f64 + k2)) + k2)
+        := a4 = axis_of ell * axis_of ell * calp0 * salp0 * ecc2_of ell
+        := c4 = c4_series_on (third_flat_of ell) eps
+        a4 * (cosine_series ssig2 csig2 c4 - cosine_series ssig1 csig1 c4)
+
+:= series_area (e : ends) : f64 = series_area_on (wgs84_ellipsoid ()) e
+
+:= azimuth_turn (e : ends) : f64 =
+    := salp12 = e::salp2 * e::calp1 - e::calp2 * e::salp1
+    := calp12 = e::calp2 * e::calp1 + e::salp2 * e::salp1
+    ? salp12 = 0f64 && calp12 < 0f64 ?> atan2 (tiny () * e::calp1) -1f64 |: atan2 salp12 calp12
+
+:= area_under (lat1 : f64) (azi1 : f64) (lat2 : f64) (azi2 : f64) : f64 =
+    := sbet1, cbet1, _ = reduced_latitude lat1
+    := sbet2, cbet2, _ = reduced_latitude lat2
+    := salp1, calp1 = sincosd azi1
+    := salp2, calp2 = sincosd azi2
+    := e : ends =
+        {
+            sbet1 = sbet1
+            cbet1 = cbet1
+            sbet2 = sbet2
+            cbet2 = cbet2
+            salp1 = salp1
+            calp1 = calp1
+            salp2 = salp2
+            calp2 = calp2
+        }
+    series_area e + authalic_c2 () * azimuth_turn e
+
+:= canonical_area (c : canonical) : f64 =
+    := g = c::pair
+    := s = c::sol
+    := e : ends =
+        {
+            sbet1 = g::sbet1
+            cbet1 = g::cbet1
+            sbet2 = g::sbet2
+            cbet2 = g::cbet2
+            salp1 = s::salp1
+            calp1 = s::calp1
+            salp2 = s::salp2
+            calp2 = s::calp2
+        }
+    := by_omega = not s::meridian && s::comg12 > -0.7071f64 && g::sbet2 - g::sbet1 < 1.75f64
+    := alp12 =
+        ? by_omega ?>
+            := domg12 = 1f64 + s::comg12
+            := dbet1 = 1f64 + g::cbet1
+            := dbet2 = 1f64 + g::cbet2
+            := y = s::somg12 * (g::sbet1 * dbet2 + g::sbet2 * dbet1)
+            2f64 * atan2 y (domg12 * (g::sbet1 * g::sbet2 + dbet1 * dbet2))
+        |: azimuth_turn e
+    (series_area_on g::ell e + authalic_c2_of g::ell * alp12) * (c::swapp * c::lonsign * c::latsign) + 0f64
+
+:= direct_area (lat1 : f64) (lon1 : f64) (azi1 : f64) (s12 : f64) : f64 =
+    := l = direct_line lat1 lon1 azi1 s12
+    := c4 = c4_series l::eps
+    := a4 = axis_a () * axis_a () * l::calp0 * l::salp0 * ecc2 ()
+    := b41 = cosine_series l::ssig1 l::csig1 c4
+    := b42 = cosine_series l::ssig2 l::csig2 c4
+    := ssig12 = sin l::sig12
+    := csig12 = cos l::sig12
+    := salp2 = l::salp0
+    := calp2 = l::calp0 * l::csig2
+    := salp12, calp12 =
+        ? l::calp0 = 0f64 || l::salp0 = 0f64
+        ?> (salp2 * l::calp1 - calp2 * l::salp1, calp2 * l::calp1 + salp2 * l::salp1)
+        |:
+            := gap =
+                ? csig12 <= 0f64
+                ?> l::csig1 * (1f64 - csig12) + ssig12 * l::ssig1
+                |: ssig12 * (l::csig1 * ssig12 / (1f64 + csig12) + l::ssig1)
+            (l::calp0 * l::salp0 * gap, l::salp0 * l::salp0 + l::calp0 * l::calp0 * l::csig1 * l::csig2)
+    authalic_c2 () * atan2 salp12 calp12 + a4 * (b42 - b41)
+
+:= edge_area_on \* datum. (ell : ellipsoid_shape) (p : position datum) (q : position datum) : f64 =
+    canonical_area (canonical_inverse_on ell (lat_of p) (lon_of p) (lat_of q) (lon_of q))
+
+:= edge_area (p : position wgs84) (q : position wgs84) : f64 = edge_area_on (wgs84_ellipsoid ()) p q
+
+:= normalized_longitude (x : f64) : f64 =
+    := y = remainder360 x
+    ? abs y = 180f64 ?> copysign 180f64 x |: y
+
+:= transit (lon1 : f64) (lon2 : f64) : i32 =
+    := lon12, _ = ang_diff lon1 lon2
+    := l1 = normalized_longitude lon1
+    := l2 = normalized_longitude lon2
+    ? lon12 > 0f64 && ((l1 < 0f64 && 0f64 <= l2) || (l1 > 0f64 && l2 = 0f64))
+    ?> 1i32
+    |? lon12 < 0f64 && l2 < 0f64 && 0f64 <= l1
+    ?> -1i32
+    |: 0i32
+
+:~ ^ edges_summed \* datum.
+    (ell : ellipsoid_shape) (first : position datum) (rest : list (position datum)) (prev : position datum)
+    (total : compensated) (crossings : i32)
+    : compensated * i32
+    =
+    ?= rest ?|
+    | next :: tail =>
+        := sum = compensated_add total (edge_area_on ell prev next)
+        edges_summed ell first tail next sum (crossings + transit (lon_of prev) (lon_of next))
+    | [] => compensated_add total (edge_area_on ell prev first), crossings + transit (lon_of prev) (lon_of first)
+
+:= counter_clockwise_area (area0 : f64) (total : compensated) (crossings : i32) : f64 =
+    := r = compensated_remainder total area0
+    := odd = abs (crossings % 2i32) = 1i32
+    := half = ? compensated_value r < 0f64 ?> area0 / 2f64 |: -(area0 / 2f64)
+    := ccw = compensated_negated (? odd ?> compensated_add r half |: r)
+    := v = compensated_value ccw
+    ? v > area0 / 2f64
+    ?> compensated_value (compensated_add ccw (-area0))
+    |? v <= -(area0 / 2f64)
+    ?> compensated_value (compensated_add ccw area0)
+    |: v
+
+:= polygon_area_on \* datum. (typed : ellipsoid datum) (corners : list (position datum)) : square_metres =
+    := ell = shape_of typed
+    ?= corners ?|
+    | first :: rest =>
+        := total, crossings = edges_summed ell first rest first (compensated_zero ()) 0i32
+        dimension::of_value (counter_clockwise_area (ellipsoid_area_value_of ell) total crossings)
+    | [] => dimension::of_value 0f64
+
+:= polygon_area (corners : list (position wgs84)) : square_metres = polygon_area_on (wgs84_datum_ellipsoid ()) corners
+
+:= edge_length (p : position wgs84) (q : position wgs84) : f64 =
+    := s, _, _ = inverse_degrees (lat_of p) (lon_of p) (lat_of q) (lon_of q)
+    s
+
+:~ ^ lengths_summed
+    (first : position wgs84) (rest : list (position wgs84)) (prev : position wgs84) (total : compensated)
+    : compensated
+    =
+    ?= rest ?|
+    | next :: tail => lengths_summed first tail next (compensated_add total (edge_length prev next))
+    | [] => compensated_add total (edge_length prev first)
+
+:= polygon_perimeter (corners : list (position wgs84)) : length metres =
+    ?= corners ?|
+    | first :: rest => in_metres (compensated_value (lengths_summed first rest first (compensated_zero ())))
+    | [] => in_metres 0f64
+
+:= octant \* datum. () : list (position datum) = [ point_on 0f64 0f64; point_on 90f64 0f64; point_on 0f64 90f64 ]
+
+///> rust
+:# the_wgs84_ellipsoid_area_is_four_pi_times_the_authalic_radius_squared =
+    dimension::value_of (ellipsoid_area ()) |> _assert_approx_eq (Some 1f64) 510065621724088.44f64
+
+///> rust
+:# an_octant_is_exactly_an_eighth_of_the_ellipsoid =
+    dimension::value_of (polygon_area (octant ())) |> _assert_approx_eq (Some 1f64) 63758202715511.055f64
+
+///> rust
+:# an_octant_is_an_eighth_of_any_ellipsoid_of_revolution =
+    := typed = paper_ellipsoid ()
+    dimension::value_of (polygon_area_on typed (octant ()))
+    |> _assert_approx_eq (Some 0.000000000001f64) (ellipsoid_area_value_of (shape_of typed) / 8f64)
+
+///> rust
+:# an_area_on_one_datum_refuses_corners_of_another fails "Unification" =
+    := corners : list (position wgs84) = octant ()
+    polygon_area_on (paper_ellipsoid ()) corners |> ignore
+
+///> rust
+:# a_clockwise_ring_has_negative_area =
+    dimension::value_of (polygon_area (octant () |> listm::rev)) |> _assert_approx_eq (Some 1f64) -63758202715511.055f64
+
+///> rust
+:# area_under_a_geodesic_matches_karneys_geodtest =
+    area_under 36.530042355041f64 176.125875162171f64 -48.164270779097768864f64 175.334308316285410561f64
+    |> _assert_approx_eq (Some 0.05f64) -559418252332.321555f64
+    area_under 53.884742776083f64 77.623070632639f64 17.414936596574555907f64 142.806350264416020826f64
+    |> _assert_approx_eq (Some 0.05f64) 46084616974273.109562f64
+    area_under 8.226828747671f64 111.1269645725f64 -8.516119211674268968f64 68.982798544955243193f64
+    |> _assert_approx_eq (Some 0.05f64) -29736790544759.340534f64
+
+:= ring_area (lat_lon : list (f64 * f64)) : f64 =
+    lat_lon |> listm::map (\ (lat, lon) => on_wgs84 lon lat) |> polygon_area |> dimension::value_of
+
+:= ring_perimeter (lat_lon : list (f64 * f64)) : f64 =
+    lat_lon |> listm::map (\ (lat, lon) => on_wgs84 lon lat) |> polygon_perimeter |> metres_value
+
+///> rust
+:# perimeters_match_geographiclibs_planimeter =
+    ring_perimeter [ 89f64, 0f64; 89f64, 90f64; 89f64, 180f64; 89f64, 270f64 ]
+    |> _assert_approx_eq (Some 0.0001f64) 631819.8745f64
+    ring_perimeter [ 0f64, -1f64; -1f64, 0f64; 0f64, 1f64; 1f64, 0f64 ]
+    |> _assert_approx_eq (Some 0.0001f64) 627598.2731f64
+    ring_perimeter [ 90f64, 0f64; 0f64, 0f64; 0f64, 90f64 ]
+    |> _assert_approx_eq (Some 1f64) 30022685f64
+
+///> rust
+:# rings_around_a_pole_match_geographiclibs_planimeter =
+    ring_area [ 89f64, 0f64; 89f64, 90f64; 89f64, 180f64; 89f64, 270f64 ]
+    |> _assert_approx_eq (Some 1f64) 24952305678f64
+    ring_area [ -89f64, 0f64; -89f64, 90f64; -89f64, 180f64; -89f64, 270f64 ]
+    |> _assert_approx_eq (Some 1f64) -24952305678f64
+    ring_area [ 89f64, -360f64; 89f64, -240f64; 89f64, -120f64; 89f64, 0f64; 89f64, 120f64; 89f64, 240f64 ]
+    |> _assert_approx_eq (Some 1f64) 32415230256f64
+
+///> rust
+:# a_ring_crossing_the_antimeridian_near_the_pole_matches_geographiclib =
+    ring_area [ 89f64, 0.1f64; 89f64, 90.1f64; 89f64, -179.9f64 ]
+    |> _assert_approx_eq (Some 1f64) 12476152838.5f64
+    ring_area [ 0f64, -1f64; -1f64, 0f64; 0f64, 1f64; 1f64, 0f64 ]
+    |> _assert_approx_eq (Some 1f64) 24619419146f64
+
+///> rust
+:# degenerate_half_turn_rings_enclose_nothing =
+    ring_area [ 9f64, 0.00000000000001f64; 9f64, 180f64; 9f64, 0f64 ]
+    |> _assert_approx_eq (Some 1f64) 0f64
+    ring_area [ 9f64, -0.00000000000001f64; 9f64, 180f64; 9f64, 0f64 ]
+    |> _assert_approx_eq (Some 1f64) 0f64
+    ring_area [ 66.562222222f64, -0f64; 66.562222222f64, -180f64; 66.562222222f64, -360f64 ]
+    |> _assert_approx_eq (Some 1f64) 0f64
+
+///> rust
+:# the_direct_problem_area_matches_karneys_geodtest =
+    direct_area 36.530042355041f64 0f64 176.125875162171f64 9398502.0434687f64
+    |> _assert_approx_eq (Some 0.05f64) -559418252332.321555f64
+    direct_area 8.226828747671f64 0f64 111.1269645725f64 19886305.6710041f64
+    |> _assert_approx_eq (Some 0.05f64) -29736790544759.340534f64
+    direct_area 89.997817345644f64 0f64 2.624783190362f64 5619818.6599569f64
+    |> _assert_approx_eq (Some 0.05f64) 125656852481851.081548f64
+
+///> rust
+:# an_area_is_not_a_length fails "Unification" =
+    := wrong : dimension::dimension 1 0 0 0 = polygon_area (octant ())
+    dimension::value_of wrong |> ignore

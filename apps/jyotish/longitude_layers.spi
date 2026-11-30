@@ -1,0 +1,98 @@
+///- --package .
+:# longitude_layers static =
+    :< testing
+
+:< sm'_operators
+:< astro
+:< jyotish
+:< ayanamsa_model
+
+:! lahiri_swe = ()
+:! lahiri_provisional = ()
+
+:| ayanamsa_index a =
+    | SwissLahiri :: ayanamsa_index lahiri_swe
+    | ProvisionalLahiri :: ayanamsa_index lahiri_provisional
+
+:! !! sidereal_at a = f64
+
+:! !! varga_factor = i32
+
+:! !! varga_at a = { factor : i32; degrees : f64 }
+
+:= kind_of \* a. (i : ayanamsa_index a) : ayanamsa_kind =
+    ?= i ?|
+    | SwissLahiri => LahiriSwissEphemeris
+    | ProvisionalLahiri => LahiriProvisional
+
+:= to_sidereal \* a. (i : ayanamsa_index a) (jd : f64) (t : tropical_longitude) : sidereal_at a =
+    sidereal_at (sidereal_value (sidereal_with (ayanamsa_of (kind_of i) jd) t))
+
+:= sidereal_degrees \* a. ((sidereal_at s) : sidereal_at a) : f64 = s
+
+:= sidereal_of_degrees \* a. (_ : ayanamsa_index a) (degrees : f64) : sidereal_at a = sidereal_at (wrap degrees 360.0)
+
+:= varga_factor_of (k : i32) : option varga_factor = ? k >= 1i32 && k <= 60i32 ?> Some (varga_factor k) |: None
+
+:= factor_value ((varga_factor k) : varga_factor) : i32 = k
+
+:= navamsa () : option varga_factor = varga_factor_of 9i32
+
+:= varga_of \* a. (k : varga_factor) (s : sidereal_at a) : varga_at a =
+    varga_at { factor = factor_value k; degrees = wrap ((conv (factor_value k) : f64) * sidereal_degrees s) 360.0 }
+
+:= varga_degrees \* a. ((varga_at v) : varga_at a) : f64 = v::degrees
+
+:= varga_factor_in \* a. ((varga_at v) : varga_at a) : i32 = v::factor
+
+:= nakshatra_index \* a. (s : sidereal_at a) : i32 = (conv (math::floor (sidereal_degrees s / (360.0 / 27.0))) : i32) + 1i32
+
+:= varga_harmony \* a. (k : varga_factor) (x : sidereal_at a) (y : sidereal_at a) : f64 =
+    cos ((conv (factor_value k) : f64) * (sidereal_degrees x - sidereal_degrees y) * 3.141592653589793 / 180.0)
+
+///> rust
+:# a_tropical_longitude_becomes_sidereal_once_and_projects_to_the_navamsa =
+    := near = dyn (\ (x : f64) (y : f64) => (x - y) * (x - y) < 0.000000001)
+    := s = to_sidereal SwissLahiri 2451545.0 (tropical_longitude 100.0)
+    ?= navamsa () ?|
+    | Some d9 =>
+        := v = varga_of d9 s
+        (near (sidereal_degrees s) (100.0 - 23.857092482), near (varga_degrees v) (wrap (9.0 * (100.0 - 23.857092482)) 360.0), varga_factor_in v, nakshatra_index s)
+        |> _assert_eq (true, true, 9i32, 6i32)
+    | None => failwith "9 is a varga factor"
+
+///> rust
+:# the_varga_harmony_is_the_cosine_of_the_varga_longitudes_apart =
+    := near = dyn (\ (x : f64) (y : f64) => (x - y) * (x - y) < 0.000000001)
+    := x = to_sidereal SwissLahiri 2451545.0 (tropical_longitude 40.0)
+    := y = to_sidereal SwissLahiri 2451545.0 (tropical_longitude 80.0)
+    ?= navamsa (), varga_factor_of 1i32 ?|
+    | Some d9, Some d1 =>
+        (near (varga_harmony d9 x y) 1.0, near (varga_harmony d1 x y) (cos (40.0 * 3.141592653589793 / 180.0)))
+        |> _assert_eq (true, true)
+    | _ => failwith "1 and 9 are varga factors"
+
+///> rust
+:# a_varga_factor_outside_1_to_60_is_refused =
+    (varga_factor_of 0i32 |> optionm::map factor_value, varga_factor_of 61i32 |> optionm::map factor_value, varga_factor_of 60i32 |> optionm::map factor_value)
+    |> _assert_eq (None, None, Some 60i32)
+
+///> rust
+:# the_ayanamsa_cannot_be_applied_twice fails "Unification" =
+    to_sidereal SwissLahiri 2451545.0 (to_sidereal SwissLahiri 2451545.0 (tropical_longitude 10.0)) |> ignore
+
+///> rust
+:# a_tropical_longitude_has_no_nakshatra fails "Unification" =
+    nakshatra_index (tropical_longitude 10.0) |> ignore
+
+///> rust
+:# two_ayanamsas_never_mix_in_one_harmony fails "Unification" =
+    ?= navamsa () ?|
+    | Some d9 => varga_harmony d9 (to_sidereal SwissLahiri 2451545.0 (tropical_longitude 10.0)) (to_sidereal ProvisionalLahiri 2451545.0 (tropical_longitude 20.0)) |> ignore
+    | None => ()
+
+///> rust
+:# a_varga_longitude_is_not_projected_again fails "Unification" =
+    ?= navamsa () ?|
+    | Some d9 => varga_of d9 (varga_of d9 (to_sidereal SwissLahiri 2451545.0 (tropical_longitude 10.0))) |> ignore
+    | None => ()

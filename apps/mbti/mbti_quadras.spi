@@ -1,0 +1,65 @@
+///- --package .
+:# mbti_quadras static =
+    :< testing
+
+:< sm'_operators
+:< mbti_core
+:< mbti_relations
+
+:! !! valued_set = i32
+
+:= bit_for (f : cognitive_function) : i32 =
+    [ 0i32; 1i32; 2i32; 3i32; 4i32; 5i32; 6i32; 7i32 ]
+    |> listm::fold (\ (acc : i32) (k : i32) => ? k < function_rank f ?> acc * 2i32 |: acc) 1i32
+
+:= valued_of (t : mbti_type) : valued_set =
+    := model = model_a t
+    := picks = [ 0i32; 1i32; 4i32; 5i32 ] |> listm::map (nth_of model)
+    valued_set (picks |> listm::fold (\ (acc : i32) (f : cognitive_function) => acc + bit_for f) 0i32)
+
+:= valued_mask ((valued_set v) : valued_set) : i32 = v
+
+:= same_quadra (a : mbti_type) (b : mbti_type) : bool = valued_mask (valued_of a) = valued_mask (valued_of b)
+
+:= quadra_size (t : mbti_type) : i32 =
+    dyn (all_types ()) |> listm::fold (\ (n : i32) (u : mbti_type) => ? same_quadra t u ?> n + 1i32 |: n) 0i32
+
+:= seen_in (acc : list i32) (m : i32) : bool = acc |> listm::fold (\ (seen : bool) (x : i32) => seen || x = m) !-
+
+:= add_new (acc : list i32) (m : i32) : list i32 = ? seen_in acc m ?> acc |: m :: acc
+
+:= mask_of_type (t : mbti_type) : i32 = valued_mask (valued_of t)
+
+:= distinct_masks () : i32 = dyn (all_types ()) |> listm::map mask_of_type |> listm::fold add_new [] |> listm::length
+
+:= at_index_or (k : i32) (acc : option mbti_type) (u : mbti_type) : option mbti_type =
+    ? index_of u = k ?> Some u |: acc
+
+:= type_at_index (k : i32) : option mbti_type = dyn (all_types ()) |> listm::fold (at_index_or k) None
+
+:= partner_in_quadra (r : relation) (t : mbti_type) : bool =
+    ?= type_at_index (partner r t) ?|
+    | Some u => same_quadra t u
+    | None => !-
+
+:= stays_in_quadra (leading_at : i32) (creative_at : i32) : bool =
+    ?= relation_of leading_at creative_at ?|
+    | Some r => for_every (partner_in_quadra r)
+    | None => !-
+
+///> rust
+:# the_valued_functions_split_the_sixteen_types_into_four_quadras_of_four =
+    (distinct_masks (), for_every (\ (t : mbti_type) => quadra_size t = 4i32)) |> _assert_eq (4i32, !+)
+
+///> rust
+:# identity_duality_activity_and_mirror_keep_every_type_inside_its_quadra =
+    (stays_in_quadra 1i32 2i32, stays_in_quadra 5i32 6i32, stays_in_quadra 6i32 5i32, stays_in_quadra 2i32 1i32)
+    |> _assert_eq (!+, !+, !+, !+)
+
+///> rust
+:# conflict_leaves_the_quadra =
+    stays_in_quadra 4i32 3i32 |> _assert_eq !-
+
+///> rust
+:# a_bare_mask_is_not_a_valued_set fails "(valued_set : *)" =
+    valued_mask 15i32 |> ignore

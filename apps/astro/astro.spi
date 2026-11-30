@@ -1,0 +1,788 @@
+///- --package .
+:# astro static =
+    :< testing
+
+:< sm'_operators
+
+:! dst_shift = { at_minute : f64; offset : i32 }
+
+:! !! dst_table = { from_minute : f64; until_minute : f64; shifts : array dst_shift }
+
+:| dst_rule =
+    | NoDst
+    | EuDst
+    | UsDst
+    | TableDst : dst_table
+
+:! !! site = { name : string; latitude : f64; longitude : f64; standard_offset : i32; rule : dst_rule }
+
+:! civil_date = { year : i32; month : i32; day : i32 }
+
+:! utc_minute = f64
+
+:! local_minute = f64
+
+:= site_of (name : string) (latitude : f64) (longitude : f64) (standard_offset : i32) (rule : dst_rule) : option site =
+    ?
+        latitude >= 0.0 - 90.0
+        && latitude <= 90.0
+        && longitude >= 0.0 - 180.0
+        && longitude <= 180.0
+        && standard_offset >= 0i32 - 720i32
+        && standard_offset <= 840i32
+    ?>
+        Some (
+            site {
+                name = name
+                latitude = latitude
+                longitude = longitude
+                standard_offset = standard_offset
+                rule = rule
+            }
+        )
+    |: None
+
+:= site_name ((site s) : site) : string = s::name
+
+:= site_latitude ((site s) : site) : f64 = s::latitude
+
+:= site_longitude ((site s) : site) : f64 = s::longitude
+
+:= site_standard_offset ((site s) : site) : i32 = s::standard_offset
+
+:= site_rule ((site s) : site) : dst_rule = s::rule
+
+:= utc_value ((utc_minute m) : utc_minute) : f64 = m
+
+:= local_value ((local_minute m) : local_minute) : f64 = m
+
+:= rad (x : f64) : f64 = x * pi / 180.0
+
+:= deg (x : f64) : f64 = x * 180.0 / pi
+
+:= wrap (x : f64) (period : f64) : f64 = x - period * math::floor (x / period)
+
+:= asin (x : f64) : f64 = math::atan2 x (sqrt (1.0 - x * x))
+
+:= acos (x : f64) : f64 = math::atan2 (sqrt (1.0 - x * x)) x
+
+:= tan (x : f64) : f64 = sin x / cos x
+
+
+:= days_from_civil ((civil_date d) : civil_date) : i32 =
+    calendar_axis::fixed_of d::year d::month d::day - calendar_axis::unix_day_offset ()
+
+:= weekday (days : i32) : i32 = ((days + 4i32) % 7i32 + 7i32) % 7i32
+
+:= last_sunday (year : i32) (month : i32) (last_day : i32) : i32 =
+    := d = days_from_civil (civil_date { year = year; month = month; day = last_day })
+    d - weekday d
+
+:= nth_sunday (year : i32) (month : i32) (n : i32) : i32 =
+    := d = days_from_civil (civil_date { year = year; month = month; day = 1i32 })
+    d + (7i32 - weekday d) % 7i32 + 7i32 * (n - 1i32)
+
+:= in_dst (rule : dst_rule) (standard_offset : i32) (year : i32) (epoch_minute : f64) : bool =
+    := day = \ (d : i32) => conv (d * 1440i32) : f64
+    ?= rule ?|
+    | NoDst => !-
+    | TableDst _ => !-
+    | EuDst =>
+        := start = day (last_sunday year 3i32 31i32) + 60.0
+        := stop = day (last_sunday year 10i32 31i32) + 60.0
+        epoch_minute >= start && epoch_minute < stop
+    | UsDst =>
+        := start = day (nth_sunday year 3i32 2i32) + 120.0 - conv standard_offset
+        := stop = day (nth_sunday year 11i32 1i32) + 120.0 - conv (standard_offset + 60i32)
+        epoch_minute >= start && epoch_minute < stop
+
+:= rule_offset_for_rule_sites (s : site) (year : i32) (epoch_minute : f64) : i32 =
+    := standard = site_standard_offset s
+    ? in_dst (site_rule s) standard year epoch_minute ?> standard + 60i32 |: standard
+
+:= date_year ((civil_date d) : civil_date) : i32 = d::year
+
+:= epoch_of (date : civil_date) (m : utc_minute) : f64 = conv (days_from_civil date * 1440i32) + utc_value m
+
+:= shift_minute ((dst_shift x) : dst_shift) : f64 = x::at_minute
+
+:= shift_offset ((dst_shift x) : dst_shift) : i32 = x::offset
+
+:= shift_ok (from : f64) (until : f64) ((prev, ok) : f64 * bool) ((dst_shift x) : dst_shift) : f64 * bool =
+    := fits = x::at_minute > prev && x::at_minute >= from && x::at_minute < until
+    x::at_minute, ok && fits && x::offset >= 0i32 - 720i32 && x::offset <= 840i32
+
+:= dst_table_of (from : f64) (until : f64) (shifts : array dst_shift) : option dst_table =
+    := _, ok = shifts |> arraym::fold (shift_ok from until) (from - 1.0, !+)
+    := starts = ? (am'::length shifts : i32) = 0i32 ?> !- |: shift_minute (am'::index 0i32 shifts) = from
+    ? ok && starts && from < until
+    ?> Some (dst_table { from_minute = from; until_minute = until; shifts = shifts })
+    |: None
+
+:= dst_table_length ((dst_table t) : dst_table) : i32 = am'::length t::shifts
+
+:~ ^ table_search (shifts : array dst_shift) (t : f64) (lo : i32) (hi : i32) : i32 =
+    ? hi - lo <= 1i32
+    ?> lo
+    |:
+        := mid = (lo + hi) / 2i32
+        ? shift_minute (am'::index mid shifts) <= t ?> table_search shifts t mid hi |: table_search shifts t lo mid
+
+:= table_offset ((dst_table t) : dst_table) (epoch_minute : f64) : i32 =
+    shift_offset (am'::index (table_search t::shifts epoch_minute 0i32 (am'::length t::shifts)) t::shifts)
+
+:! !! covered_day = site * civil_date
+
+:= table_covers ((dst_table t) : dst_table) (date : civil_date) : bool =
+    := d : f64 = conv (days_from_civil date * 1440i32)
+    d - 1440.0 >= t::from_minute && d + 2880.0 <= t::until_minute
+
+:= covered (s : site) (date : civil_date) : option covered_day =
+    := ok =
+        ?= site_rule s ?|
+        | TableDst t => table_covers t date
+        | _ => !+
+    ? ok ?> Some (covered_day (s, date)) |: None
+
+:= covered_site ((covered_day (s, _)) : covered_day) : site = s
+
+:= covered_date ((covered_day (_, d)) : covered_day) : civil_date = d
+
+:= offset_at (c : covered_day) (epoch_minute : f64) : i32 =
+    := s = covered_site c
+    ?= site_rule s ?|
+    | TableDst t => table_offset t epoch_minute
+    | _ => rule_offset_for_rule_sites s (date_year (covered_date c)) epoch_minute
+
+:= local_of (c : covered_day) (m : utc_minute) : local_minute =
+    local_minute (utc_value m + conv (offset_at c (epoch_of (covered_date c) m)))
+
+:= julian_day (date : civil_date) (m : f64) : f64 = 2440587.5 + conv (days_from_civil date) + m / 1440.0
+
+:= century (jd : f64) : f64 = (jd - 2451545.0) / 36525.0
+
+:== sun_position = { declination : f64; equation_of_time : f64; apparent_longitude : f64 }
+
+:= sun_at (jd : f64) : sun_position =
+    := t = century jd
+    := l0 = wrap (280.46646 + t * (36000.76983 + t * 0.0003032)) 360.0
+    := anomaly = 357.52911 + t * (35999.05029 - 0.0001537 * t)
+    := e = 0.016708634 - t * (0.000042037 + 0.0000001267 * t)
+    := m = rad anomaly
+    := center =
+        sin m * (1.914602 - t * (0.004817 + 0.000014 * t))
+        + sin (2.0 * m) * (0.019993 - 0.000101 * t)
+        + sin (3.0 * m) * 0.000289
+    := omega = rad (125.04 - 1934.136 * t)
+    := apparent = l0 + center - 0.00569 - 0.00478 * sin omega
+    := mean_obliquity = 23.0 + (26.0 + (21.448 - t * (46.815 + t * (0.00059 - t * 0.001813))) / 60.0) / 60.0
+    := obliquity = rad (mean_obliquity + 0.00256 * cos omega)
+    := declination = deg (asin (sin obliquity * sin (rad apparent)))
+    := y = tan (obliquity / 2.0) * tan (obliquity / 2.0)
+    := l = rad l0
+    := eq =
+        y * sin (2.0 * l) - 2.0 * e * sin m + 4.0 * e * y * sin m * cos (2.0 * l) - 0.5 * y * y * sin (4.0 * l)
+        - 1.25 * e * e * sin (2.0 * m)
+    { declination = declination; equation_of_time = 4.0 * deg eq; apparent_longitude = apparent }
+
+:| sun_threshold =
+    | Horizon
+    | Civil
+    | Nautical
+    | Astronomical
+
+:= zenith (k : sun_threshold) : f64 =
+    ?= k ?|
+    | Horizon => 90.833
+    | Civil => 96.0
+    | Nautical => 102.0
+    | Astronomical => 108.0
+
+:| sun_utc =
+    | UtcAt : utc_minute
+    | StaysAbove
+    | StaysBelow
+
+:~ ^ sun_event_from (s : site) (date : civil_date) (z : f64) (sign : f64) (m : f64) (k : i32) : sun_utc =
+    := p = sun_at (julian_day date m)
+    := noon = 720.0 - 4.0 * site_longitude s - p::equation_of_time
+    := lat = rad (site_latitude s)
+    := dec = rad p::declination
+    := arg = cos (rad z) / (cos lat * cos dec) - tan lat * tan dec
+    ? arg > 1.0
+    ?> StaysBelow
+    |? arg < 0.0 - 1.0
+    ?> StaysAbove
+    |:
+        := e = noon + sign * 4.0 * deg (acos arg)
+        ? k <= 0i32 ?> UtcAt (utc_minute e) |: sun_event_from s date z sign e (k - 1i32)
+
+:= sun_event_utc (s : site) (date : civil_date) (k : sun_threshold) (rising : bool) : sun_utc =
+    sun_event_from s date (zenith k) (? rising ?> 0.0 - 1.0 |: 1.0) (720.0 - 4.0 * site_longitude s) 3i32
+
+:| sun_event =
+    | At : local_minute
+    | AlwaysAbove
+    | AlwaysBelow
+
+:= sun_event (c : covered_day) (k : sun_threshold) (rising : bool) : sun_event =
+    ?= sun_event_utc (covered_site c) (covered_date c) k rising ?|
+    | UtcAt m => At (local_of c m)
+    | StaysAbove => AlwaysAbove
+    | StaysBelow => AlwaysBelow
+
+:= daylight_minutes (s : site) (date : civil_date) (k : sun_threshold) : f64 =
+    ?= sun_event_utc s date k !+, sun_event_utc s date k !- ?|
+    | UtcAt a, UtcAt b => utc_value b - utc_value a
+    | StaysAbove, _ => 1440.0
+    | _, StaysAbove => 1440.0
+    | _ => 0.0
+
+:== moon_position = { longitude : f64; latitude : f64; parallax : f64 }
+
+:= moon_at (jd : f64) : moon_position =
+    := t = century jd
+    := s = \ (a : f64) (b : f64) => sin (rad (a + b * t))
+    := c = \ (a : f64) (b : f64) => cos (rad (a + b * t))
+    := major = 6.29 * s 135.0 477198.87 - 1.27 * s 259.3 (0.0 - 413335.36) + 0.66 * s 235.7 890534.22
+    := minor = 0.21 * s 269.9 954397.74 - 0.19 * s 357.5 35999.05 - 0.11 * s 186.5 966404.03
+    := lat_major = 5.13 * s 93.3 483202.02 + 0.28 * s 228.2 960400.89
+    := lat_minor = 0.28 * s 318.3 6003.15 + 0.17 * s 217.6 (0.0 - 407332.21)
+    := par_major = 0.9508 + 0.0518 * c 135.0 477198.87 + 0.0095 * c 259.3 (0.0 - 413335.36)
+    := par_minor = 0.0078 * c 235.7 890534.22 + 0.0028 * c 269.9 954397.74
+    {
+        longitude = wrap (218.32 + 481267.881 * t + major + minor) 360.0
+        latitude = lat_major - lat_minor
+        parallax = par_major + par_minor
+    }
+
+:= moon_height (s : site) (date : civil_date) (m : f64) : f64 =
+    := jd = julian_day date m
+    := p = moon_at jd
+    := t = century jd
+    := eps = rad (23.439291 - 0.0130042 * t)
+    := l = rad p::longitude
+    := b = rad p::latitude
+    := ra = math::atan2 (sin l * cos eps - tan b * sin eps) (cos l)
+    := dec = asin (sin b * cos eps + cos b * sin eps * sin l)
+    := gmst = 280.46061837 + 360.98564736629 * (jd - 2451545.0) + 0.000387933 * t * t
+    := hour = rad (gmst + site_longitude s) - ra
+    := lat = rad (site_latitude s)
+    deg (asin (sin lat * sin dec + cos lat * cos dec * cos hour)) - (0.7275 * p::parallax - 0.5667)
+
+:~ ^ refine (s : site) (date : civil_date) (lo : f64) (hi : f64) (rising : bool) (k : i32) : f64 =
+    := mid = (lo + hi) / 2.0
+    ? k <= 0i32
+    ?> mid
+    |? (moon_height s date mid >= 0.0) = rising
+    ?> refine s date lo mid rising (k - 1i32)
+    |: refine s date mid hi rising (k - 1i32)
+
+:~ ^ first_crossing
+    (s : site) (date : civil_date) (m : f64) (stop : f64) (rising : bool) (before : f64)
+    : option utc_minute
+    =
+    ? m >= stop
+    ?> None
+    |:
+        := next = ? m + 10.0 > stop ?> stop |: m + 10.0
+        := after = moon_height s date next
+        ? (before < 0.0) <> (after < 0.0) && (after >= 0.0) = rising
+        ?> Some (utc_minute (refine s date m next rising 20i32))
+        |: first_crossing s date next stop rising after
+
+:= moon_crossing_utc (s : site) (date : civil_date) (start : f64) (rising : bool) : option utc_minute =
+    first_crossing s date start (start + 1440.0) rising (moon_height s date start)
+
+:| moon_event =
+    | MoonAt : local_minute
+    | NotThisDay
+
+:= local_midnight_utc (c : covered_day) : f64 =
+    := standard : f64 = conv (site_standard_offset (covered_site c))
+    0.0 - conv (offset_at c (conv (days_from_civil (covered_date c) * 1440i32) - standard))
+
+:= moon_event (c : covered_day) (rising : bool) : moon_event =
+    ?= moon_crossing_utc (covered_site c) (covered_date c) (local_midnight_utc c) rising ?|
+    | Some m => MoonAt (local_of c m)
+    | None => NotThisDay
+
+:= elongation (jd : f64) : f64 = wrap ((moon_at jd)::longitude - (sun_at jd)::apparent_longitude) 360.0
+
+:= illumination (jd : f64) : f64 =
+    := p = moon_at jd
+    := psi = acos (cos (rad p::latitude) * cos (rad (p::longitude - (sun_at jd)::apparent_longitude)))
+    := distance = 6378.14 / sin (rad p::parallax)
+    := i = math::atan2 (149598000.0 * sin psi) (distance - 149598000.0 * cos psi)
+    (1.0 + cos i) / 2.0
+
+:| moon_phase =
+    | NewMoon
+    | WaxingCrescent
+    | FirstQuarter
+    | WaxingGibbous
+    | FullMoon
+    | WaningGibbous
+    | LastQuarter
+    | WaningCrescent
+
+:= quarter (jd : f64) : i32 = conv (math::floor (elongation jd / 90.0))
+
+:= phase_between (from : f64) (until : f64) : moon_phase =
+    := a = quarter from
+    := b = quarter until
+    ? a = b
+    ?> ? a = 0i32 ?> WaxingCrescent |? a = 1i32 ?> WaxingGibbous |? a = 2i32 ?> WaningGibbous |: WaningCrescent
+    |? b = 0i32
+    ?> NewMoon
+    |? b = 1i32
+    ?> FirstQuarter
+    |? b = 2i32
+    ?> FullMoon
+    |: LastQuarter
+
+:= phase_name (p : moon_phase) : string =
+    ?= p ?|
+    | NewMoon => "New Moon"
+    | WaxingCrescent => "Waxing Crescent"
+    | FirstQuarter => "First Quarter"
+    | WaxingGibbous => "Waxing Gibbous"
+    | FullMoon => "Full Moon"
+    | WaningGibbous => "Waning Gibbous"
+    | LastQuarter => "Last Quarter"
+    | WaningCrescent => "Waning Crescent"
+
+:= moon_phase (c : covered_day) : moon_phase =
+    := start = local_midnight_utc c
+    phase_between (julian_day (covered_date c) start) (julian_day (covered_date c) (start + 1440.0))
+
+:== astro_day =
+    {
+        sunrise : sun_event
+        sunset : sun_event
+        civil_dawn : sun_event
+        civil_dusk : sun_event
+        nautical_dawn : sun_event
+        nautical_dusk : sun_event
+        astronomical_dawn : sun_event
+        astronomical_dusk : sun_event
+        daylight : f64
+        moonrise : moon_event
+        moonset : moon_event
+        illuminated : f64
+        phase : moon_phase
+    }
+
+:= astro_day (c : covered_day) : astro_day =
+    {
+        sunrise = sun_event c Horizon !+
+        sunset = sun_event c Horizon !-
+        civil_dawn = sun_event c Civil !+
+        civil_dusk = sun_event c Civil !-
+        nautical_dawn = sun_event c Nautical !+
+        nautical_dusk = sun_event c Nautical !-
+        astronomical_dawn = sun_event c Astronomical !+
+        astronomical_dusk = sun_event c Astronomical !-
+        daylight = daylight_minutes (covered_site c) (covered_date c) Horizon
+        moonrise = moon_event c !+
+        moonset = moon_event c !-
+        illuminated = illumination (julian_day (covered_date c) (local_midnight_utc c + 720.0))
+        phase = moon_phase c
+    }
+
+:= offset_on (c : covered_day) (m : f64) : i32 = offset_at c (epoch_of (covered_date c) (utc_minute m))
+
+:= city_site (code : string) : option site =
+    ? code = "sp"
+    ?> site_of "sao-paulo" (-23.514938) (-46.610504) (0i32 - 180i32) NoDst
+    |? code = "ny"
+    ?> site_of "new-york" 40.738136 (-74.04254) (0i32 - 300i32) UsDst
+    |? code = "se"
+    ?> site_of "seoul" 37.57469 126.96 540i32 NoDst
+    |? code = "li"
+    ?> site_of "lisbon" 38.69947 (-9.196167) 0i32 EuDst
+    |? code = "tk"
+    ?> site_of "tokyo" 35.676624 139.69112 540i32 NoDst
+    |: None
+
+:== reference_row =
+    {
+        code : string
+        date : civil_date
+        sun : list f64
+        moon_rise : f64
+        moon_set : f64
+        illuminated : f64
+        phase : string
+    }
+
+:= circular_gap (a : f64) (b : f64) : f64 =
+    := r = wrap (a - b) 1440.0
+    ? r > 720.0 ?> 1440.0 - r |: r
+
+:= sun_order () : list (sun_threshold * bool) =
+    [ Astronomical, !+; Nautical, !+; Civil, !+; Horizon, !+; Horizon, !-; Civil, !-; Nautical, !-; Astronomical, !- ]
+
+:~ ^ sun_hits
+    (s : site) (date : civil_date) (order : list (sun_threshold * bool)) (expected : list f64) (acc : i32)
+    : i32
+    =
+    ?= order, expected ?|
+    | ((k, r) :: rest), (e :: more) =>
+        := hit =
+            ?= sun_event_utc s date k r ?|
+            | UtcAt m => ? circular_gap (utc_value m) e <= 1.0 ?> 1i32 |: 0i32
+            | _ => 0i32
+        sun_hits s date rest more (acc + hit)
+    | _ => acc
+
+:= moon_hit (s : site) (date : civil_date) (rising : bool) (expected : f64) : i32 =
+    ?= moon_crossing_utc s date 0.0 rising ?|
+    | Some m => ? circular_gap (utc_value m) expected <= 3.0 ?> 1i32 |: 0i32
+    | None => 0i32
+
+:= row_score (r : reference_row) : i32 * i32 * i32 * i32 =
+    ?= city_site r::code ?|
+    | Some s =>
+        := noon = julian_day r::date 720.0
+        := lit = 100.0 * illumination noon
+        := sun = sun_hits s r::date (sun_order ()) r::sun 0i32
+        := moon = moon_hit s r::date !+ r::moon_rise + moon_hit s r::date !- r::moon_set
+        := lit_hit = ? lit - r::illuminated <= 1.5 && r::illuminated - lit <= 1.5 ?> 1i32 |: 0i32
+        := named = phase_name (phase_between (julian_day r::date 0.0) (julian_day r::date 1440.0))
+        := phase_hit = ? named = r::phase ?> 1i32 |: 0i32
+        sun, moon, lit_hit, phase_hit
+    | None => 0i32, 0i32, 0i32, 0i32
+
+:= row
+    (code : string) (month : i32) (day : i32) (sun : list f64) (rise : f64) (set : f64) (lit : f64) (phase : string)
+    : reference_row
+    =
+    {
+        code = code
+        date = civil_date { year = 2026i32; month = month; day = day }
+        sun = sun
+        moon_rise = rise
+        moon_set = set
+        illuminated = lit
+        phase = phase
+    }
+
+:= reference_rows () : list reference_row =
+    [
+        row
+            "sp"
+            1i32
+            15i32
+            [ 428.28; 458.98; 488.57; 513.28; 1318.48; 1343.2; 1372.78; 1403.5 ]
+            327.0
+            1182.0
+            10.0
+            "Waning Crescent"
+        row
+            "sp"
+            4i32
+            15i32
+            [ 484.73; 510.98; 537.35; 560.13; 1252.75; 1275.52; 1301.9; 1328.15 ]
+            436.0
+            1173.0
+            5.0
+            "Waning Crescent"
+        row
+            "sp"
+            7i32
+            15i32
+            [ 508.4; 535.8; 563.58; 587.82; 1237.12; 1261.35; 1289.13; 1316.53 ]
+            653.0
+            1328.0
+            2.0
+            "Waxing Crescent"
+        row
+            "sp"
+            10i32
+            15i32
+            [ 436.03; 463.37; 490.3; 513.18; 1271.17; 1294.05; 1320.98; 1348.32 ]
+            702.0
+            63.0
+            22.0
+            "Waxing Crescent"
+        row
+            "ny"
+            1i32
+            15i32
+            [ 641.33; 674.15; 707.88; 737.88; 1313.4; 1343.4; 1377.13; 1409.95 ]
+            608.0
+            1126.0
+            10.0
+            "Waning Crescent"
+        row
+            "ny"
+            4i32
+            15i32
+            [ 518.5; 554.37; 588.45; 616.78; 1415.52; 3.85; 37.93; 73.78 ]
+            548.0
+            1306.0
+            5.0
+            "Waning Crescent"
+        row
+            "ny"
+            7i32
+            15i32
+            [ 458.5; 505.12; 545.78; 578.02; 26.38; 58.62; 99.28; 145.9 ]
+            652.0
+            64.0
+            2.0
+            "Waxing Crescent"
+        row
+            "ny"
+            10i32
+            15i32
+            [ 576.67; 608.35; 640.12; 667.6; 1336.17; 1363.67; 1395.42; 1427.12 ]
+            982.0
+            15.0
+            22.0
+            "Waxing Crescent"
+        row
+            "se"
+            1i32
+            15i32
+            [ 1273.72; 1305.13; 1337.32; 1365.8; 517.07; 545.55; 577.75; 609.15 ]
+            1255.0
+            309.0
+            10.0
+            "Waning Crescent"
+        row
+            "se"
+            4i32
+            15i32
+            [ 1164.85; 1198.37; 1230.57; 1257.5; 607.05; 633.98; 666.17; 699.7 ]
+            1196.0
+            461.0
+            5.0
+            "Waning Crescent"
+        row
+            "se"
+            7i32
+            15i32
+            [ 1113.05; 1154.78; 1192.38; 1222.63; 653.63; 683.9; 721.48; 763.22 ]
+            1330.0
+            708.0
+            2.0
+            "Waxing Crescent"
+        row
+            "se"
+            10i32
+            15i32
+            [ 1213.13; 1243.42; 1273.78; 1300.03; 535.97; 562.23; 592.58; 622.88 ]
+            134.0
+            683.0
+            22.0
+            "Waxing Crescent"
+        row
+            "li"
+            1i32
+            15i32
+            [ 379.6; 411.47; 444.18; 473.15; 1059.23; 1088.22; 1120.92; 1152.8 ]
+            329.0
+            866.0
+            10.0
+            "Waning Crescent"
+        row
+            "li"
+            4i32
+            15i32
+            [ 265.67; 299.98; 332.83; 360.25; 1153.37; 1180.78; 1213.62; 1247.95 ]
+            284.0
+            1032.0
+            5.0
+            "Waning Crescent"
+        row
+            "li"
+            7i32
+            15i32
+            [ 211.7; 254.95; 293.52; 324.43; 1201.17; 1232.07; 1270.65; 1313.88 ]
+            384.0
+            1269.0
+            2.0
+            "Waxing Crescent"
+        row
+            "li"
+            10i32
+            15i32
+            [ 317.78; 348.55; 379.37; 406.05; 1079.03; 1105.7; 1136.53; 1167.3 ]
+            704.0
+            1242.0
+            22.0
+            "Waxing Crescent"
+        row
+            "tk"
+            1i32
+            15i32
+            [ 1220.55; 1251.22; 1282.6; 1310.28; 470.72; 498.4; 529.77; 560.45 ]
+            1195.0
+            263.0
+            10.0
+            "Waning Crescent"
+        row
+            "tk"
+            4i32
+            15i32
+            [ 1118.93; 1151.32; 1182.57; 1208.77; 553.93; 580.15; 611.4; 643.78 ]
+            1144.0
+            408.0
+            5.0
+            "Waning Crescent"
+        row
+            "tk"
+            7i32
+            15i32
+            [ 1071.98; 1111.42; 1147.47; 1176.7; 597.72; 626.95; 662.98; 702.43 ]
+            1281.0
+            651.0
+            2.0
+            "Waxing Crescent"
+        row
+            "tk"
+            10i32
+            15i32
+            [ 1162.63; 1192.18; 1221.8; 1247.42; 486.75; 512.37; 541.98; 571.55 ]
+            74.0
+            638.0
+            22.0
+            "Waxing Crescent"
+    ]
+
+///> rust
+:# twenty_city_days_match_the_published_sun_and_moon_tables =
+    reference_rows ()
+    |> listm::fold
+        (\ ((a, b, c, d) : i32 * i32 * i32 * i32) (r : reference_row) =>
+            := (w, x, y, z) = row_score r
+            a + w, b + x, c + y, d + z
+        )
+        (0i32, 0i32, 0i32, 0i32)
+    |> _assert_eq (160i32, 40i32, 20i32, 20i32)
+
+///> rust
+:# summer_time_starts_and_ends_on_the_published_2026_instants =
+    ?= city_site "li", city_site "ny" ?|
+    | Some li, Some ny =>
+        := on = \ (s : site) (month : i32) (day : i32) (m : f64) =>
+            ?= covered s (civil_date { year = 2026i32; month = month; day = day }) ?|
+            | Some c => offset_on c m
+            | None => 0i32 - 9999i32
+        (
+            on li 3i32 29i32 59.0,
+            on li 3i32 29i32 60.0,
+            on li 10i32 25i32 59.0,
+            on li 10i32 25i32 60.0,
+            on ny 3i32 8i32 419.0,
+            on ny 3i32 8i32 420.0,
+            on ny 11i32 1i32 359.0,
+            on ny 11i32 1i32 360.0
+        )
+        |> _assert_eq (0i32, 60i32, 60i32, 0i32, 0i32 - 300i32, 0i32 - 240i32, 0i32 - 240i32, 0i32 - 300i32)
+    | _ => failwith "both sites are valid"
+
+:= illumination_hit (r : reference_row) : i32 =
+    ?= city_site r::code ?|
+    | Some s =>
+        ?= covered s r::date ?|
+        | Some c =>
+            := day = astro_day c
+            := lit = 100.0 * day::illuminated
+            ? lit - r::illuminated <= 1.5 && r::illuminated - lit <= 1.5 ?> 1i32 |: 0i32
+        | None => 0i32
+    | None => 0i32
+
+:= lisbon_tally (acc : i32 * i32) (r : reference_row) : i32 * i32 =
+    := hits, rows = acc
+    ? r::code = "li" ?> hits + illumination_hit r, rows + 1i32 |: hits, rows
+
+///> rust
+:# astro_day_illumination_matches_the_utc_noon_fraction_where_local_noon_is_within_an_hour_of_it =
+    reference_rows () |> listm::fold lisbon_tally (0i32, 0i32) |> _assert_eq (4i32, 4i32)
+
+:= local_noon_percent (code : string) ((civil_date d) : civil_date) : f64 =
+    := k = ? code = "sp" ?> 0i32 |? code = "ny" ?> 1i32 |? code = "se" ?> 2i32 |? code = "li" ?> 3i32 |: 4i32
+    ? d::month = 1i32
+    ?> ? k = 0i32 ?> 10.0 |? k = 1i32 ?> 9.0 |? k = 2i32 ?> 13.0 |? k = 3i32 ?> 10.0 |: 13.0
+    |? d::month = 4i32
+    ?> ? k = 0i32 ?> 5.0 |? k = 1i32 ?> 5.0 |? k = 2i32 ?> 7.0 |? k = 3i32 ?> 6.0 |: 7.0
+    |? d::month = 7i32
+    ?> ? k = 0i32 ?> 2.0 |? k = 1i32 ?> 2.0 |? k = 2i32 ?> 1.0 |? k = 3i32 ?> 2.0 |: 1.0
+    |: ? k = 0i32 ?> 23.0 |? k = 1i32 ?> 23.0 |? k = 2i32 ?> 19.0 |? k = 3i32 ?> 22.0 |: 19.0
+
+:= waxing (p : moon_phase) : bool =
+    ?= p ?|
+    | NewMoon => true
+    | WaxingCrescent => true
+    | FirstQuarter => true
+    | WaxingGibbous => true
+    | _ => false
+
+:= local_noon_tally (acc : i32 * i32 * i32) (r : reference_row) : i32 * i32 * i32 =
+    := lits, signs, rows = acc
+    ?= city_site r::code ?|
+    | Some s =>
+        ?= covered s r::date ?|
+        | Some c =>
+            := day = astro_day c
+            := lit = 100.0 * day::illuminated
+            := want = local_noon_percent r::code r::date
+            := lit_hit = ? lit - want <= 1.5 && want - lit <= 1.5 ?> 1i32 |: 0i32
+            := sign_hit = ? waxing day::phase = sm'::starts_with "Waxing" r::phase ?> 1i32 |: 0i32
+            lits + lit_hit, signs + sign_hit, rows + 1i32
+        | None => lits, signs, rows + 1i32
+    | None => lits, signs, rows + 1i32
+
+///> rust
+:# astro_day_illumination_matches_the_published_local_noon_fraction_and_its_waxing_sign_in_every_city =
+    reference_rows () |> listm::fold local_noon_tally (0i32, 0i32, 0i32) |> _assert_eq (20i32, 20i32, 20i32)
+
+:= local_whole (e : sun_event) : i32 =
+    ?= e ?|
+    | At m => conv (math::floor (local_value m))
+    | AlwaysAbove => 0i32 - 1i32
+    | AlwaysBelow => 0i32 - 2i32
+
+///> rust
+:# local_sunrise_applies_the_zone_and_summer_time =
+    := july = civil_date { year = 2026i32; month = 7i32; day = 15i32 }
+    := january = civil_date { year = 2026i32; month = 1i32; day = 15i32 }
+    := at = \ (code : string) (date : civil_date) =>
+        ?= city_site code ?|
+        | Some s =>
+            ?= covered s date ?|
+            | Some c => local_whole (sun_event c Horizon !+)
+            | None => 0i32 - 3i32
+        | None => 0i32
+    (at "li" july, at "ny" july, at "se" january, at "li" january) |> _assert_eq (384i32, 337i32, 466i32, 473i32)
+
+///> rust
+:# a_site_refuses_coordinates_off_the_globe =
+    (
+        site_of "x" 91.0 0.0 0i32 NoDst |> optionm::map site_name,
+        site_of "x" 0.0 181.0 0i32 NoDst |> optionm::map site_name,
+        site_of "x" 0.0 0.0 900i32 NoDst |> optionm::map site_name,
+        site_of "x" (-90.0) 180.0 (0i32 - 720i32) NoDst |> optionm::map site_name
+    )
+    |> _assert_eq (None, None, None, Some "x")
+
+///> rust
+:# a_utc_minute_is_not_a_local_minute fails "(local_minute : *)" =
+    local_value (utc_minute 5.0) |> ignore
+
+:= moon_bound_probe (offset : f64) : i32 =
+    := date : civil_date = civil_date { year = 2026i32; month = 1i32; day = 15i32 }
+    ?= city_site "li" ?|
+    | Some s =>
+        ?= moon_crossing_utc s date 0.0 !+ ?|
+        | Some m => moon_hit s date !+ (utc_value m + offset)
+        | None => 0i32 - 1i32
+    | None => 0i32 - 1i32
+
+///> rust
+:# the_moon_event_bound_accepts_2_9_minutes_and_rejects_3_1_minutes =
+    (moon_bound_probe 2.9, moon_bound_probe (0.0 - 2.9), moon_bound_probe 3.1, moon_bound_probe (0.0 - 3.1))
+    |> _assert_eq (1i32, 1i32, 0i32, 0i32)

@@ -1,0 +1,111 @@
+///- --package .
+:# sunrise static =
+    :< testing
+
+:< sm'_operators
+:< astro
+:< apparent
+:< spk_daf
+:< spk_file
+:< chart
+
+:! !! observer = { latitude : f64; at : place }
+
+:= observer_of (latitude : f64) (longitude : f64) : option observer =
+    place_of latitude longitude |> optionm::map (\ (p : place) => observer { latitude = latitude; at = p })
+
+:= observer_place ((observer o) : observer) : place = o::at
+
+:= observer_latitude ((observer o) : observer) : f64 = o::latitude
+
+:| rise_disc =
+    | CentreGeometric
+    | CentreRefracted
+    | UpperLimbRefracted
+
+:! !! horizon_altitude = f64
+
+:= altitude_of_disc (d : rise_disc) : horizon_altitude =
+    ?= d ?|
+    | CentreGeometric => horizon_altitude 0.0
+    | CentreRefracted => horizon_altitude (0.0 - 34.0 / 60.0)
+    | UpperLimbRefracted => horizon_altitude (0.0 - 50.0 / 60.0)
+
+:= horizon_degrees ((horizon_altitude h) : horizon_altitude) : f64 = h
+
+:| crossing =
+    | Rising
+    | Setting
+
+:= arcsine (s : f64) : f64 = math::atan2 s (sqrt (max 0.0 (1.0 - s * s)))
+
+:= sun_equatorial (d : daf_bytes) (tt : f64) : option (f64 * f64) =
+    astrometric_from_file d 10i32 tt
+    |> optionm::map (\ (a : astrometric) =>
+        := x, y, z = a |> deflect |> aberrate |> to_date tt |> of_date_unit
+        math::atan2 y x, arcsine z)
+
+:= altitude_from (latitude : f64) (local_sidereal : f64) (ra : f64) (dec : f64) : f64 =
+    := phi = rad latitude
+    deg (arcsine (sin phi * sin dec + cos phi * cos dec * cos (local_sidereal - ra)))
+
+:= sun_altitude (d : daf_bytes) (gap : delta_t) (o : observer) (jd : f64) : option f64 =
+    := u = universal_time_of jd
+    := lst = rad (armc_value (armc_of (sidereal_time_at u gap) (observer_place o)))
+    sun_equatorial d (terrestrial_jd u gap) |> optionm::map (\ (q : f64 * f64) => := ra, dec = q in altitude_from (observer_latitude o) lst ra dec)
+
+:= crosses (c : crossing) (target : f64) (before : f64) (after : f64) : bool =
+    ?= c ?|
+    | Rising => before < target && after >= target
+    | Setting => before >= target && after < target
+
+:~ ^ bisect (at : f64 -> option f64) (c : crossing) (target : f64) (lo : f64) (hi : f64) (k : i32) : option f64 =
+    ? k <= 0i32
+    ?> Some (0.5 * (lo + hi))
+    |:
+        := m = 0.5 * (lo + hi)
+        ?= at lo ?|
+        | Some a =>
+            ?= at m ?|
+            | Some b => ? crosses c target a b ?> bisect at c target lo m (k - 1i32) |: bisect at c target m hi (k - 1i32)
+            | None => None
+        | None => None
+
+:~ ^ scan (at : f64 -> option f64) (c : crossing) (target : f64) (t : f64) (before : f64) (k : i32) : option f64 =
+    ? k <= 0i32
+    ?> None
+    |:
+        := next = t + 1.0 / 96.0
+        ?= at next ?|
+        | Some after => ? crosses c target before after ?> bisect at c target t next 32i32 |: scan at c target next after (k - 1i32)
+        | None => None
+
+:= next_crossing (d : daf_bytes) (gap : delta_t) (o : observer) (disc : rise_disc) (c : crossing) (start : universal_time) : option universal_time =
+    := at = dyn (sun_altitude d gap o)
+    := target = horizon_degrees (altitude_of_disc disc)
+    := t0 = universal_value start
+    at t0 |> optionm::bind (\ (first : f64) => scan at c target t0 first 98i32) |> optionm::map universal_time_of
+
+:= sunrise_after (d : daf_bytes) (gap : delta_t) (o : observer) (disc : rise_disc) (start : universal_time) : option universal_time =
+    next_crossing d gap o disc Rising start
+
+:= sunset_after (d : daf_bytes) (gap : delta_t) (o : observer) (disc : rise_disc) (start : universal_time) : option universal_time =
+    next_crossing d gap o disc Setting start
+
+///> rust
+:# an_observer_needs_a_place_chart_accepts =
+    (observer_of 23.18 75.77 |> optionm::map observer_latitude, observer_of 70.0 0.0 |> optionm::map observer_latitude) |> _assert_eq (Some 23.18, None)
+
+///> rust
+:# the_three_discs_sit_at_zero_minus_34_and_minus_50_arcminutes =
+    [ CentreGeometric; CentreRefracted; UpperLimbRefracted ] |> listm::map (\ (d : rise_disc) => horizon_degrees (altitude_of_disc d) * 60.0)
+    |> _assert_eq [ 0.0; 0.0 - 34.0; 0.0 - 50.0 ]
+
+///> rust
+:# a_body_on_the_meridian_at_the_equator_stands_at_ninety_minus_its_declination =
+    := alt = altitude_from 0.0 1.0 1.0 (rad 23.0)
+    (alt > 66.999999 && alt < 67.000001, crosses Rising 0.0 (0.0 - 1.0) 1.0, crosses Setting 0.0 (0.0 - 1.0) 1.0) |> _assert_eq (!+, !+, !-)
+
+///> rust
+:# a_bare_float_is_not_a_horizon_altitude fails "(horizon_altitude : *)" =
+    horizon_degrees 0.5 |> ignore

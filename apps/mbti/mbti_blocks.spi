@@ -1,0 +1,77 @@
+///- --package .
+:# mbti_blocks static =
+    :< testing
+
+:< sm'_operators
+:< mbti_core
+:< mbti_relations
+:< mbti_quadras
+
+:| block =
+    | Ego
+    | SuperEgo
+    | SuperId
+    | Id
+
+:= block_positions (b : block) : i32 * i32 =
+    ?= b ?|
+    | Ego => 0i32, 1i32
+    | SuperEgo => 2i32, 3i32
+    | SuperId => 4i32, 5i32
+    | Id => 6i32, 7i32
+
+:= block_of (t : mbti_type) (b : block) : list i32 =
+    := model = model_a t
+    := first, second = block_positions b
+    [ function_rank (nth_of model first); function_rank (nth_of model second) ]
+
+:= dual_of (t : mbti_type) : option mbti_type =
+    relation_of 5i32 6i32 |> optionm::bind (\ (dual : relation) => type_at_index (partner dual t))
+
+:= dual_swaps_ego_and_super_id (t : mbti_type) : bool =
+    ?= dual_of t ?|
+    | Some d => block_of d Ego = block_of t SuperId && block_of d SuperId = block_of t Ego
+    | None => !-
+
+:= occurrences (ranks : list i32) (r : i32) : i32 =
+    ranks |> listm::fold (\ (n : i32) (x : i32) => ? x = r ?> n + 1i32 |: n) 0i32
+
+:= all_blocks_cover_eight (t : mbti_type) : bool =
+    := ranks = [ Ego; SuperEgo; SuperId; Id ] |> listm::map (block_of t) |> listm::concat
+    [ 0i32; 1i32; 2i32; 3i32; 4i32; 5i32; 6i32; 7i32 ]
+    |> listm::fold (\ (ok : bool) (r : i32) => ok && occurrences ranks r = 1i32) !+
+
+///> rust
+:# a_dual_pair_swaps_ego_and_super_id_for_every_type =
+    for_every dual_swaps_ego_and_super_id |> _assert_eq !+
+
+///> rust
+:# the_four_blocks_of_every_type_use_each_function_once =
+    for_every all_blocks_cover_eight |> _assert_eq !+
+
+:= beebe_to_model_a () : list i32 = [ 0i32; 1i32; 5i32; 4i32; 6i32; 7i32; 3i32; 2i32 ]
+
+:~ ^ nth_i32 (xs : list i32) (k : i32) : i32 =
+    ?= xs ?|
+    | x :: rest => ? k <= 0i32 ?> x |: nth_i32 rest (k - 1i32)
+    | [] => -1i32
+
+:= beebe_rank (t : mbti_type) (k : i32) : i32 = nth_i32 (ranks_of (beebe_stack t)) k
+
+:= model_a_rank (t : mbti_type) (k : i32) : i32 = function_rank (nth_of (model_a t) k)
+
+:= slot_rank (t : mbti_type) (k : i32) : i32 = model_a_rank t (nth_i32 (beebe_to_model_a ()) k)
+
+:= mapping_holds (t : mbti_type) : bool =
+    [ 0i32; 1i32; 2i32; 3i32; 4i32; 5i32; 6i32; 7i32 ]
+    |> listm::fold (\ (ok : bool) (k : i32) => ok && beebe_rank t k = slot_rank t k) !+
+
+///> rust
+:# beebe_positions_map_onto_model_a_by_one_fixed_permutation_for_every_type =
+    for_every mapping_holds |> _assert_eq !+
+
+///> rust
+:# the_schools_disagree_on_consciousness_beebe_child_is_socionics_mobilizing_in_the_super_id =
+    := child_slot = nth_i32 (beebe_to_model_a ()) 2i32
+    := demon_slot = nth_i32 (beebe_to_model_a ()) 7i32
+    (child_slot, demon_slot) |> _assert_eq (5i32, 2i32)

@@ -1,0 +1,255 @@
+///- --package .
+:# formula_search static =
+    :< testing
+
+:< sm'_operators
+:< keyed_rng
+
+:== term = { value : f64; text : string; bits : f64; periods : i32 }
+
+:! days_term = term
+
+:! count_term = term
+
+:== hit = { score : f64; text : string; value : f64 }
+
+:| null_draw =
+    | TargetPick : u32
+
+:+ purpose_code null_draw =
+    \ p =>
+        ?= p ?|
+        | TargetPick i => 7700000u32 + i
+
+:= log2 (x : f64) : f64 = log x / log 2.0
+
+:= op_bits () : f64 = 3.0
+
+:= days_of ((days_term t) : days_term) : term = t
+
+:= count_of ((count_term t) : count_term) : term = t
+
+:= day_constant (name : string) (v : f64) : days_term =
+    days_term { value = v; text = name; bits = log2 12.0; periods = 1i32 }
+
+:= calendar_period (name : string) (v : f64) : days_term =
+    days_term { value = v; text = name; bits = log2 12.0; periods = 0i32 }
+
+:= count_constant (v : i32) : count_term =
+    count_term { value = conv v; text = sm'::show v; bits = log2 17.0; periods = 0i32 }
+
+:= day_constants (eps : f64) : array days_term =
+    [
+        day_constant "synodic" (29.530588853 * (1.0 + eps * 1.0))
+        day_constant "sidereal" (27.321661 * (1.0 + eps * 2.0))
+        day_constant "draconic" (27.212221 * (1.0 + eps * 3.0))
+        day_constant "anomalistic" (27.55455 * (1.0 + eps * 4.0))
+        day_constant "tropical" (365.24219 * (1.0 + eps * 5.0))
+        day_constant "eclipse_year" (346.620076 * (1.0 + eps * 6.0))
+        day_constant "venus" (583.92 * (1.0 + eps * 7.0))
+        day_constant "mars" (779.94 * (1.0 + eps * 8.0))
+        day_constant "jupiter" (398.88 * (1.0 + eps * 9.0))
+        day_constant "saturn" (378.09 * (1.0 + eps * 10.0))
+        calendar_period "tzolkin" 260.0
+        calendar_period "haab" 365.0
+    ]
+    |> arraym::fromList
+
+:= count_constants () : array count_term =
+    [ 1i32; 2i32; 3i32; 4i32; 5i32; 6i32; 7i32; 8i32; 9i32; 10i32; 11i32; 12i32; 13i32; 18i32; 19i32; 20i32; 43i32 ]
+    |> listm::map count_constant
+    |> arraym::fromList
+
+:= joined (op : string) (a : term) (b : term) (v : f64) : term =
+    {
+        value = v
+        text = "(" ++# a::text ++# op ++# b::text ++# ")"
+        bits = a::bits + b::bits + op_bits ()
+        periods = a::periods + b::periods
+    }
+
+:= ratio (a : days_term) (b : days_term) : count_term =
+    := x = days_of a
+    := y = days_of b
+    count_term (joined " / " x y (x::value / y::value))
+
+:= scaled (k : count_term) (a : days_term) : days_term =
+    := x = count_of k
+    := y = days_of a
+    days_term (joined " * " x y (x::value * y::value))
+
+:= days_plus (a : days_term) (b : days_term) : days_term =
+    := x = days_of a
+    := y = days_of b
+    days_term (joined " + " x y (x::value + y::value))
+
+:= days_minus (a : days_term) (b : days_term) : days_term =
+    := x = days_of a
+    := y = days_of b
+    days_term (joined " - " x y (x::value - y::value))
+
+:= count_times (a : count_term) (b : count_term) : count_term =
+    := x = count_of a
+    := y = count_of b
+    count_term (joined " * " x y (x::value * y::value))
+
+:= count_plus (a : count_term) (b : count_term) : count_term =
+    := x = count_of a
+    := y = count_of b
+    count_term (joined " + " x y (x::value + y::value))
+
+:= count_minus (a : count_term) (b : count_term) : count_term =
+    := x = count_of a
+    := y = count_of b
+    count_term (joined " - " x y (x::value - y::value))
+
+:= count_over (a : count_term) (b : count_term) : count_term =
+    := x = count_of a
+    := y = count_of b
+    count_term (joined " / " x y (x::value / y::value))
+
+:= rounded (c : count_term) : count_term =
+    := x = count_of c
+    count_term {
+        value = math::round x::value
+        text = "round" ++# x::text
+        bits = x::bits + op_bits ()
+        periods = 0i32
+    }
+
+:= pairs \* a b c. (f : a -> b -> c) (xs : array a) (ys : array b) : array c =
+    := n : i32 = am'::length ys
+    := m : i32 = am'::length xs
+    arraym::init (m * n) (\ (i : i32) => f (am'::index (i / n) xs) (am'::index (i % n) ys))
+
+:== levels = { days : array days_term; counts : array count_term }
+
+:= depth_two (eps : f64) : levels =
+    := d0 = day_constants eps
+    := c0 = count_constants ()
+    := d1 = arraym::concat (arraym::fromList [ pairs days_plus d0 d0; pairs days_minus d0 d0; pairs scaled c0 d0 ])
+    := r0 = pairs ratio d0 d0
+    := c1 =
+        arraym::concat (
+            arraym::fromList [
+                r0
+                pairs count_times c0 c0
+                pairs count_plus c0 c0
+                pairs count_minus c0 c0
+                pairs count_over c0 c0
+                arraym::map rounded r0
+            ]
+        )
+    := c2 =
+        arraym::concat (
+            arraym::fromList
+                [
+                    pairs ratio d1 d0
+                    pairs ratio d0 d1
+                    pairs count_times c1 c0
+                    pairs count_plus c1 c0
+                    pairs count_minus c1 c0
+                    pairs count_over c1 c0
+                    pairs count_over c0 c1
+                ]
+        )
+    := d2 =
+        arraym::concat (
+            arraym::fromList [ pairs scaled c1 d0; pairs scaled c0 d1; pairs days_plus d1 d0; pairs days_minus d1 d0 ]
+        )
+    := c3 = pairs ratio d2 d0
+    {
+        days = arraym::concat (arraym::fromList [ d0; d1; d2 ])
+        counts = arraym::concat (arraym::fromList [ c0; c1; c2; c3 ])
+    }
+
+
+:= sensitive (base : term) (moved : term) : term =
+    ? abs (base::value - moved::value) <= 0.000000000001 * abs base::value
+    ?> { value = base::value; text = base::text; bits = base::bits; periods = 0i32 }
+    |: base
+
+:= rounds_to (target : f64) (v : f64) : bool = abs (v - target) <= 0.5
+
+:= precision_bits (target : f64) (v : f64) : f64 =
+    := e = abs (v - target)
+    log2 (abs target / (? e < 0.000000000001 ?> 0.000000000001 |: e))
+
+:= score_of (target : f64) (t : term) : f64 =
+    ? t::periods > 0i32 && rounds_to target t::value ?> t::bits - precision_bits target t::value |: 1000000000.0
+
+:= best (target : f64) (terms : array term) : hit =
+    terms
+    |> arraym::fold
+        (\ (h : hit) (t : term) =>
+            := s = score_of target t
+            ? s < h::score ?> { score = s; text = t::text; value = t::value } |: h
+        )
+        { score = 1000000000.0; text = ""; value = 0.0 }
+
+:= random_target (digits : i32) (i : u32) : f64 =
+    := e : f64 = conv (digits - 1i32)
+    := base : f64 = 10.0 ** e
+    := low : u32 = conv base
+    := span : u32 = conv (9.0 * base)
+    := who : u32 = conv digits
+    := r : u32 = draw (roll_key (seed 20261122u32) (tick i) (entity who) (TargetPick 0u32))
+    := v : f64 = conv (low + r % span)
+    v
+
+:~ ^ count_better (digits : i32) (terms : array term) (score : f64) (i : u32) (n : u32) (acc : i32) : i32 =
+    ? i >= n
+    ?> acc
+    |:
+        := h = best (random_target digits i) terms
+        count_better digits terms score (i + 1u32) n (? h::score <= score ?> acc + 1i32 |: acc)
+
+:= digits_of (x : f64) : i32 = conv (math::floor (log x / log 10.0)) + 1i32
+
+:= report (label : string) (target : f64) (terms : array term) (nulls : u32) : string =
+    := h = best target terms
+    := beaten = count_better (digits_of target) terms h::score 0u32 nulls 0i32
+    label
+    ++# " target="
+    ++# sm'::format_fixed 2i32 target
+    ++# " best="
+    ++# h::text
+    ++# " value="
+    ++# sm'::format_fixed 4i32 h::value
+    ++# " score="
+    ++# sm'::format_fixed 2i32 h::score
+    ++# " null_at_or_better="
+    ++# sm'::show beaten
+    ++# "/"
+    ++# sm'::show nulls
+
+:= main () : i32 =
+    := l = depth_two 0.0
+    := lp = depth_two 0.0000001
+    := counts = arraym::map2 sensitive (l::counts |> arraym::map count_of) (lp::counts |> arraym::map count_of)
+    := days = arraym::map2 sensitive (l::days |> arraym::map days_of) (lp::days |> arraym::map days_of)
+    console::write_line (
+        "formula_search depth=2+ratio3 count_terms="
+        ++# sm'::show (am'::length counts : i32)
+        ++# " days_terms="
+        ++# sm'::show (am'::length days : i32)
+    )
+    console::write_line (report "CONTROL metonic count" 235.0 counts 200u32)
+    console::write_line (report "CONTROL octaeteris count" 99.0 counts 200u32)
+    console::write_line (report "count" 405.0 counts 200u32)
+    console::write_line (report "count" 574.0 counts 200u32)
+    console::write_line (report "count" 57400.0 counts 200u32)
+    console::write_line (report "days" 57400.0 days 200u32)
+    console::write_line (report "days" 11960.0 days 200u32)
+    0i32
+
+///> rust
+:# a_ratio_of_two_periods_is_a_count_and_the_metonic_cycle_is_found =
+    := year = day_constant "tropical" 365.24219
+    := month = day_constant "synodic" 29.530588853
+    := metonic = ratio (scaled (count_constant 19i32) year) month
+    (count_of metonic)::text |> _assert_eq "((19 * tropical) / synodic)"
+
+///> rust
+:# days_cannot_be_added_to_a_count fails "(days_term : *)" =
+    days_plus (day_constant "synodic" 29.530588853) (count_constant 3i32) |> ignore

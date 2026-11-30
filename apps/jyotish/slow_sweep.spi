@@ -1,0 +1,82 @@
+///- --package .
+:# slow_sweep static =
+    :< testing
+
+:< sm'_operators
+:< spk_daf
+:< spk_file
+:< global_school
+:< global_slow
+
+:! !! sweep_stats = { mean_step : f64; range : f64 }
+
+:= mean_step_of ((sweep_stats s) : sweep_stats) : f64 = s::mean_step
+
+:= range_of ((sweep_stats s) : sweep_stats) : f64 = s::range
+
+:= step_ratio (s : sweep_stats) : f64 = ? range_of s > 0.0 ?> mean_step_of s / range_of s |: 0.0
+
+:= stats_of (scores : list f64) : option sweep_stats =
+    ?= scores ?|
+    | first :: rest =>
+        := low, high, steps, n, _ =
+            rest
+            |> listm::fold (\ (acc : f64 * f64 * f64 * i32 * f64) (v : f64) =>
+                := lo, hi, sum, k, prev = acc
+                := step = ? v > prev ?> v - prev |: prev - v
+                := new_lo = ? v < lo ?> v |: lo
+                := new_hi = ? v > hi ?> v |: hi
+                new_lo, new_hi, sum + step, k + 1i32, v) (first, first, 0.0, 0i32, first)
+        ? n > 0i32 ?> Some (sweep_stats { mean_step = steps / (conv n : f64); range = high - low }) |: None
+    | [] => None
+
+:= sweep_scores (d : daf_bytes) (fixed : chart_positions) (t : tau_days) (start : f64) (days : i32) : list f64 =
+    := ks : array i32 = arraym::init (dyn days) (\ (k : i32) => k)
+    ks
+    |> arraym::fold (\ (acc : list f64) (k : i32) =>
+        ?= chart_from_file d (start + (conv k : f64)) ?|
+        | Some c => slow_score t 12i32 c fixed :: acc
+        | None => acc) []
+    |> listm::rev
+
+:= sweep_line (d : daf_bytes) (fixed : chart_positions) (start : f64) (days : i32) (tau : f64) : string =
+    ?= tau_of tau ?|
+    | Some t =>
+        ?= stats_of (sweep_scores d fixed t start days) ?|
+        | Some s =>
+            := ratio = step_ratio s
+            := verdict = ? ratio < 0.05 ?> "pass" |: "over"
+            "SWEEP tau=" ++#? tau ++# " days=" ++#? days ++# " mean_step=" ++#? mean_step_of s ++# " range=" ++#? range_of s ++# " ratio=" ++#? ratio ++# " " ++# verdict
+        | None => "SWEEP tau=" ++#? tau ++# " no-scores"
+    | None => "SWEEP tau=" ++#? tau ++# " not-a-tau"
+
+:= main () : i32 =
+    := start = env::get_environment_variable "SWEEP_START_JD" |> convert::parse_f64 |> optionm'::default_value 2461042.0
+    := fixed_jd = env::get_environment_variable "SWEEP_FIXED_JD" |> convert::parse_f64 |> optionm'::default_value 2451545.0
+    ?= env::try_get_environment_variable "SPIRAL_DE440S" |> optionm::bind ephemeris_at ?|
+    | Some d =>
+        ?= chart_from_file d fixed_jd ?|
+        | Some fixed =>
+            console::write_line ("SWEEP fixed_jd=" ++#? fixed_jd ++# " start_jd=" ++#? start)
+            [ 0.0; 3.5; 7.0; 10.5; 14.0 ] |> listm::iter (\ (tau : f64) => console::write_line (sweep_line d fixed start 43i32 tau))
+            0i32
+        | None =>
+            console::write_line "SWEEP no fixed chart"
+            1i32
+    | None =>
+        console::write_line "SWEEP no de440s"
+        1i32
+
+///> rust
+:# a_steady_ramp_of_three_steps_moves_a_third_of_its_range_per_step =
+    ?= stats_of [ 0.0; 1.0; 2.0; 3.0 ] ?|
+    | Some s => step_ratio s |> _assert_eq (1.0 / 3.0)
+    | None => failwith "four scores make stats"
+
+///> rust
+:# one_score_has_no_step =
+    (stats_of [ 1.0 ] |> optionm::map step_ratio, stats_of [] |> optionm::map step_ratio) |> _assert_eq (None, None)
+
+///> rust
+:# a_bare_record_is_not_sweep_stats fails "(sweep_stats : *)" =
+    step_ratio 0.5 |> ignore

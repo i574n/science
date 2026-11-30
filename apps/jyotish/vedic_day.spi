@@ -1,0 +1,111 @@
+///- --package .
+:# vedic_day static =
+    :< testing
+
+:< sm'_operators
+:< jyotish
+:< spk_daf
+:< spk_file
+:< chart
+:< sunrise
+:< global_school
+
+:| vara =
+    | Ravivara
+    | Somavara
+    | Mangalavara
+    | Budhavara
+    | Guruvara
+    | Shukravara
+    | Shanivara
+
+:= vara_of_index (k : i32) : vara =
+    ?= ((k % 7i32) + 7i32) % 7i32 ?|
+    | 0i32 => Ravivara
+    | 1i32 => Somavara
+    | 2i32 => Mangalavara
+    | 3i32 => Budhavara
+    | 4i32 => Guruvara
+    | 5i32 => Shukravara
+    | _ => Shanivara
+
+:= vara_index (v : vara) : i32 =
+    ?= v ?|
+    | Ravivara => 0i32
+    | Somavara => 1i32
+    | Mangalavara => 2i32
+    | Budhavara => 3i32
+    | Guruvara => 4i32
+    | Shukravara => 5i32
+    | Shanivara => 6i32
+
+:= weekday_index (jd : f64) : i32 =
+    := k : i32 = conv (math::floor (jd + 1.5))
+    ((k % 7i32) + 7i32) % 7i32
+
+:! !! vedic_day = { vara : vara; sunrise : universal_time }
+
+:= day_vara ((vedic_day v) : vedic_day) : vara = v::vara
+
+:= day_sunrise ((vedic_day v) : vedic_day) : universal_time = v::sunrise
+
+:= vedic_day_at (d : daf_bytes) (gap : delta_t) (o : observer) (disc : rise_disc) (zone : zone_offset) (u : universal_time) : option vedic_day =
+    := z = hours_of zone / 24.0
+    := midnight = math::floor (universal_value u + z - 0.5) + 0.5
+    := start = midnight - z
+    ?= sunrise_after d gap o disc (universal_time_of start) ?|
+    | Some today =>
+        ? universal_value u >= universal_value today
+        ?> Some (vedic_day { vara = vara_of_index (weekday_index midnight); sunrise = today })
+        |:
+            sunrise_after d gap o disc (universal_time_of (start - 1.0))
+            |> optionm::map (\ (before : universal_time) => vedic_day { vara = vara_of_index (weekday_index (midnight - 1.0)); sunrise = before })
+    | None => None
+
+:= tithi_at_sunrise (d : daf_bytes) (gap : delta_t) (v : vedic_day) : option i32 =
+    chart_from_file d (terrestrial_jd (day_sunrise v) gap)
+    |> optionm::map (\ (c : chart_positions) => tithi_of_elongation (longitude_of BodyMoon c - longitude_of BodySun c))
+
+///> rust
+:# the_julian_day_of_new_year_2000_falls_on_a_shanivara =
+    (weekday_index 2451544.5 |> vara_of_index |> vara_index, weekday_index 2451545.0, vara_of_index (0i32 - 1i32) |> vara_index) |> _assert_eq (6i32, 6i32, 6i32)
+
+///> rust
+:# the_seven_varas_round_trip_through_their_index =
+    [ 0i32; 1i32; 2i32; 3i32; 4i32; 5i32; 6i32 ] |> listm::map (\ (k : i32) => vara_index (vara_of_index k)) |> _assert_eq [ 0i32; 1i32; 2i32; 3i32; 4i32; 5i32; 6i32 ]
+
+///> rust
+:# before_sunrise_in_ujjain_the_vara_is_still_the_previous_day =
+    ?= env::try_get_environment_variable "SPIRAL_DE440S" |> optionm::bind ephemeris_at ?|
+    | Some d =>
+        ?= observer_of 23.1765 75.7885 ?|
+        | Some o =>
+            ?= zone_offset_of 5.5 ?|
+            | Some z =>
+                ?= delta_t_of 63.8 ?|
+                | Some gap =>
+                    := at = dyn (\ (local_hour : f64) => vedic_day_at d gap o CentreGeometric z (universal_time_of (2451544.5 + (local_hour - 5.5) / 24.0)) |> optionm::map (\ (v : vedic_day) => vara_index (day_vara v)))
+                    (at 6.0, at 8.0) |> _assert_eq (Some 5i32, Some 6i32)
+                | None => failwith "63.8 s is a delta t"
+            | None => failwith "5.5 h is a zone"
+        | None => failwith "Ujjain is a place"
+    | None => failwith "SPIRAL_DE440S must name a readable de440s.bsp"
+
+///> rust
+:# a_bare_record_is_not_a_vedic_day fails "(vedic_day : *)" =
+    day_vara Ravivara |> ignore
+
+///> rust
+:# five_days_before_the_new_moon_of_january_2000_the_sunrise_tithi_is_krishna_dashami =
+    ?= env::try_get_environment_variable "SPIRAL_DE440S" |> optionm::bind ephemeris_at ?|
+    | Some d =>
+        ?= observer_of 23.1765 75.7885, zone_offset_of 5.5, delta_t_of 63.8 ?|
+        | Some o, Some z, Some gap =>
+            ?= vedic_day_at d gap o CentreGeometric z (universal_time_of (2451544.5 + (8.0 - 5.5) / 24.0)) ?|
+            | Some v =>
+                ?= tithi_at_sunrise d gap v ?|
+                | Some t => (t >= 24i32 && t <= 26i32) |> _assert_eq !+
+                | None => failwith "the de440s file covers 2000"
+            | None => failwith "Ujjain has a sunrise"
+        | _ => failwith "Ujjain, 5.5 h and 63.8 s are valid"
+    | None => failwith "SPIRAL_DE440S must name a readable de440s.bsp"

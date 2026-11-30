@@ -1,0 +1,72 @@
+///- --package .
+:# day_reading static =
+    :< testing
+
+:< sm'_operators
+
+:! !! world = { total : f64; from_h : f64; until_h : f64 }
+
+:! !! day_reading = { estimate : evidence::estimate; flips_at : list f64; high_share : f64 }
+
+:= world_of (total : f64) (from_h : f64) (until_h : f64) : option world = ? until_h <= from_h ?> None |: Some (world { total = total; from_h = from_h; until_h = until_h })
+
+:= total_in ((world w) : world) : f64 = w::total
+
+:= hours_in ((world w) : world) : f64 = w::until_h - w::from_h
+
+:= starts_at ((world w) : world) : f64 = w::from_h
+
+:= flips_in (ws : list world) : list f64 =
+    := _, out =
+        ws
+        |> listm::fold (\ (acc : option f64 * list f64) (w : world) =>
+            := previous, flips = acc
+            ?= previous ?|
+            | Some t ?& t <> total_in w => Some (total_in w), starts_at w :: flips
+            | _ => Some (total_in w), flips) (None, [])
+    listm::rev out
+
+:= reading_of (ws : list world) : option day_reading =
+    ?= ws ?|
+    | [] => None
+    | first :: _ =>
+        := lo = ws |> listm::fold (\ (m : f64) (w : world) => ? total_in w < m ?> total_in w |: m) (total_in first)
+        := hi = ws |> listm::fold (\ (m : f64) (w : world) => ? total_in w > m ?> total_in w |: m) (total_in first)
+        := span = ws |> listm::fold (\ (s : f64) (w : world) => s + hours_in w) 0.0
+        := high = ws |> listm::fold (\ (s : f64) (w : world) => ? total_in w = hi ?> s + hours_in w |: s) 0.0
+        Some (day_reading { estimate = evidence::straddle lo hi; flips_at = flips_in ws; high_share = high / span })
+
+:= estimate_of ((day_reading r) : day_reading) : evidence::estimate = r::estimate
+
+:= flips_of ((day_reading r) : day_reading) : list f64 = r::flips_at
+
+:= high_share_of ((day_reading r) : day_reading) : f64 = r::high_share
+
+:= reading_text (r : day_reading) : string =
+    := e = estimate_of r
+    ? evidence::is_certain e
+    ?> "certain " ++# sm'::format_fixed 2i32 (evidence::lower_end e)
+    |: "straddling " ++# sm'::format_fixed 2i32 (evidence::lower_end e) ++# " to " ++# sm'::format_fixed 2i32 (evidence::upper_end e) ++# ", flips at local hour " ++# (flips_of r |> listm::map (\ (h : f64) => sm'::format_fixed 2i32 h) |> listm::fold (\ (acc : string) (x : string) => ? acc = "" ?> x |: acc ++# " and " ++# x) "") ++# ", the high world covers " ++# sm'::format_fixed 1i32 (100.0 * high_share_of r) ++# " pct of the day"
+
+:= worlds_of (rows : list (f64 * f64 * f64)) : list world =
+    rows |> listm::fold (\ (acc : list world) ((t, a, b) : f64 * f64 * f64) => world_of t a b |> optionm::map (\ (w : world) => w :: acc) |> optionm'::default_value acc) [] |> listm::rev
+
+///> rust
+///> gleam
+:# a_day_split_by_a_boundary_is_a_straddle_with_its_flip_hour_and_share =
+    := r = dyn (worlds_of [ 24.5, 0.0, 0.75; 16.5, 0.75, 24.0 ] |> reading_of)
+    (r |> optionm::map reading_text |> optionm'::default_value "", r |> optionm::map flips_of |> optionm'::default_value [])
+    |> _assert_eq ("straddling 16.50 to 24.50, flips at local hour 0.75, the high world covers 3.1 pct of the day", [ 0.75 ])
+
+///> rust
+///> gleam
+:# a_day_with_one_total_is_certain_and_has_no_flip =
+    := r = dyn (worlds_of [ 24.5, 0.0, 10.0; 24.5, 10.0, 24.0 ] |> reading_of)
+    (r |> optionm::map reading_text |> optionm'::default_value "", r |> optionm::map flips_of |> optionm'::default_value [ 1.0 ])
+    |> _assert_eq ("certain 24.50", [])
+
+///> rust
+///> gleam
+:# no_worlds_or_an_empty_window_is_no_reading =
+    (worlds_of [] |> reading_of |> optionm::map reading_text |> optionm'::default_value "none", world_of (dyn 3.0) 5.0 5.0 |> optionm::map total_in |> optionm'::default_value 0.0)
+    |> _assert_eq ("none", 0.0)

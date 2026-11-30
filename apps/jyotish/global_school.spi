@@ -1,0 +1,499 @@
+///- --package .
+:# global_school static =
+    :< testing
+
+:< sm'_operators
+:< astro
+:< jyotish
+:< spk_daf
+:< spk_file
+:< nodes
+
+:| body =
+    | BodySun
+    | BodyMoon
+    | BodyMars
+    | BodyMercury
+    | BodyJupiter
+    | BodyVenus
+    | BodySaturn
+    | BodyRahu
+    | BodyKetu
+
+:! !! chart_positions = list (body * f64)
+
+:! !! harmonic_spectrum = { harmonics : i32; cosines : list f64; sines : list f64 }
+
+:! !! pair_spectrum = { first : body; second : body; spectrum : harmonic_spectrum }
+
+:= all_bodies () : list body =
+    [ BodySun; BodyMoon; BodyMars; BodyMercury; BodyJupiter; BodyVenus; BodySaturn; BodyRahu; BodyKetu ]
+
+:= chart_of (positions : list (body * f64)) : option chart_positions =
+    := count : i32 = listm::length positions
+    ? count = 9i32 ?> Some (chart_positions positions) |: None
+
+:= angle_of (separation : f64) (k : i32) : f64 = rad (separation * (conv (k + 1i32) : f64))
+
+:= spectrum_of (separation : f64) (harmonics : i32) : harmonic_spectrum =
+    := ks = listm::init harmonics (angle_of separation)
+    harmonic_spectrum { harmonics = harmonics; cosines = listm::map cos ks; sines = listm::map sin ks }
+
+:= pair_with (harmonics : i32) (x : body * f64) (y : body * f64) : pair_spectrum =
+    := xb, xl = x
+    := yb, yl = y
+    pair_spectrum { first = xb; second = yb; spectrum = spectrum_of (yl - xl) harmonics }
+
+:= row_of (b : list (body * f64)) (harmonics : i32) (x : body * f64) : list pair_spectrum =
+    b |> listm::map (pair_with harmonics x)
+
+:= cross_spectra ((chart_positions a) : chart_positions) ((chart_positions b) : chart_positions) (harmonics : i32)
+    : list pair_spectrum
+    =
+    a |> listm::map (row_of b harmonics) |> listm::concat
+
+
+:= target_of_body (b : body) : i32 =
+    ?= b ?|
+    | BodySun => 10i32
+    | BodyMoon => 301i32
+    | BodyMercury => 1i32
+    | BodyVenus => 2i32
+    | BodyMars => 4i32
+    | BodyJupiter => 5i32
+    | BodySaturn => 6i32
+    | BodyRahu => 0i32
+    | BodyKetu => 0i32
+
+:= sidereal_node (d : daf_bytes) (jd : f64) (shift : f64) : option f64 =
+    := aya = true_ayanamsa_degrees (true_ayanamsa_at jd)
+    true_node_from_file d jd |> optionm::map (\ (n : true_node) => wrap (true_value_of n + shift - aya) 360.0)
+
+:= position_at (d : daf_bytes) (jd : f64) (b : body) : option (body * f64) =
+    := value =
+        ?= b ?|
+        | BodyRahu => sidereal_node d jd 0.0
+        | BodyKetu => sidereal_node d jd 180.0
+        | _ => sidereal_from_file d (target_of_body b) jd |> optionm::map sidereal_value
+    value |> optionm::map (\ (l : f64) => b, l)
+
+:= gather (at : body -> option (body * f64)) (acc : option (list (body * f64))) (b : body)
+    : option (list (body * f64))
+    =
+    ?= acc ?|
+    | Some xs => at b |> optionm::map (\ (p : body * f64) => p :: xs)
+    | None => None
+
+:= chart_from_file (d : daf_bytes) (jd : f64) : option chart_positions =
+    := at = dyn (\ (b : body) => position_at d jd b)
+    dyn (all_bodies ()) |> listm::fold (gather at) (Some []) |> optionm::bind chart_of
+
+:= moon_or (acc : f64) (p : body * f64) : f64 =
+    ?= p ?|
+    | (BodyMoon, l) => l
+    | _ => acc
+
+:= moon_in ((chart_positions c) : chart_positions) : f64 = c |> listm::fold moon_or 0.0
+
+:= cosines_of ((harmonic_spectrum h) : harmonic_spectrum) : list f64 = h::cosines
+
+:= sines_of ((harmonic_spectrum h) : harmonic_spectrum) : list f64 = h::sines
+
+:! !! day_charts = { start : f64; step : f64; charts : list chart_positions }
+
+:! !! harmonic_envelope = { first : body; second : body; bounds : list (f64 * f64) }
+
+:= body_rank (b : body) : i32 =
+    ?= b ?|
+    | BodySun => 0i32
+    | BodyMoon => 1i32
+    | BodyMars => 2i32
+    | BodyMercury => 3i32
+    | BodyJupiter => 4i32
+    | BodyVenus => 5i32
+    | BodySaturn => 6i32
+    | BodyRahu => 7i32
+    | BodyKetu => 8i32
+
+:= longitude_or (b : body) (acc : f64) (p : body * f64) : f64 =
+    := q, l = p
+    ? body_rank q = body_rank b ?> l |: acc
+
+:= longitude_of (b : body) ((chart_positions c) : chart_positions) : f64 = c |> listm::fold (longitude_or b) 0.0
+
+:= day_charts_of (start : f64) (step : f64) (charts : list chart_positions) : option day_charts =
+    := count : i32 = listm::length charts
+    ? step > 0.0 && count >= 2i32 ?> Some (day_charts { start = start; step = step; charts = charts }) |: None
+
+:~ ^ gather_day (d : daf_bytes) (start : f64) (step : f64) (left : i32) (acc : list chart_positions)
+    : option (list chart_positions)
+    =
+    ? left <= 0i32
+    ?> Some acc
+    |:
+        := t = start + step * (conv (left - 1i32) : f64)
+        ?= chart_from_file d t ?|
+        | Some c => gather_day d start step (left - 1i32) (c :: acc)
+        | None => None
+
+:= day_from_file (d : daf_bytes) (start : f64) (step : f64) (count : i32) : option day_charts =
+    gather_day d start step (dyn count) [] |> optionm::bind (day_charts_of start step)
+
+:= cosines_at (a : body) (b : body) (harmonics : i32) (c : chart_positions) : list f64 =
+    cosines_of (spectrum_of (longitude_of a c - longitude_of b c) harmonics)
+
+:~ ^ widen (bounds : list (f64 * f64)) (xs : list f64) : list (f64 * f64) =
+    ?= bounds ?|
+    | bound :: rest =>
+        ?= xs ?|
+        | x :: more =>
+            := lo, hi = bound
+            := low = ? x < lo ?> x |: lo
+            := high = ? x > hi ?> x |: hi
+            (low, high) :: widen rest more
+        | [] => []
+    | [] => []
+
+:= seed (x : f64) : f64 * f64 = x, x
+
+:= envelope_of ((day_charts day) : day_charts) (a : body) (b : body) (harmonics : i32) : option harmonic_envelope =
+    ?= day::charts ?|
+    | c :: rest =>
+        := widen_by = \ (acc : list (f64 * f64)) (next : chart_positions) => widen acc (cosines_at a b harmonics next)
+        := bounds = rest |> listm::fold widen_by (cosines_at a b harmonics c |> listm::map seed)
+        Some (harmonic_envelope { first = a; second = b; bounds = bounds })
+    | [] => None
+
+:= bounds_of ((harmonic_envelope e) : harmonic_envelope) : list (f64 * f64) = e::bounds
+
+:= day_count ((day_charts day) : day_charts) : i32 = listm::length day::charts
+
+:! !! score_interval = { low : f64; high : f64; terms : i32 }
+
+:= charts_in ((day_charts day) : day_charts) : list chart_positions = day::charts
+
+:! !! civil_date = f64
+
+:! !! zone_offset = f64
+
+:! !! day_window = { first : f64; last : f64 }
+
+:= civil_date_of (jd : f64) : option civil_date =
+    ? jd - math::floor jd = 0.5 ?> Some (civil_date jd) |: None
+
+:= zone_offset_of (hours : f64) : option zone_offset =
+    ? hours >= -12.0 && hours <= 14.0 ?> Some (zone_offset hours) |: None
+
+:= midnight_of ((civil_date jd) : civil_date) : f64 = jd
+
+:= hours_of ((zone_offset h) : zone_offset) : f64 = h
+
+:= window_of (c : civil_date) (zone : option zone_offset) : day_window =
+    := jd = midnight_of c
+    ?= zone ?|
+    | Some z => day_window { first = jd - hours_of z / 24.0; last = jd - hours_of z / 24.0 + 1.0 }
+    | None => day_window { first = jd - 14.0 / 24.0; last = jd + 1.0 + 12.0 / 24.0 }
+
+:= window_first ((day_window w) : day_window) : f64 = w::first
+
+:= window_last ((day_window w) : day_window) : f64 = w::last
+
+:= hourly_count (w : day_window) : i32 =
+    (conv (math::floor ((window_last w - window_first w) * 24.0 + 0.5)) : i32) + 1i32
+
+:= zone_window_inside (c : civil_date) (wide : day_window) (hours : f64) : bool =
+    ?= zone_offset_of hours ?|
+    | Some z =>
+        := w = window_of c (Some z)
+        window_first wide <= window_first w && window_last w <= window_last wide
+    | None => !-
+
+:= julian_midnight (y : i32) (m : i32) (d : i32) : f64 =
+    := a = (m - 14i32) / 12i32
+    := first = (1461i32 * (y + 4800i32 + a)) / 4i32
+    := second = (367i32 * (m - 2i32 - 12i32 * a)) / 12i32
+    := third = (3i32 * ((y + 4900i32 + a) / 100i32)) / 4i32
+    (conv (first + second - third + d - 32075i32) : f64) - 0.5
+
+:! !! civil_year = i32
+
+:= civil_year_of (y : i32) : option civil_year = ? y >= 1850i32 && y <= 2100i32 ?> Some (civil_year y) |: None
+
+:= year_number ((civil_year y) : civil_year) : i32 = y
+
+:= year_window (y : civil_year) : day_window =
+    := start = julian_midnight (year_number y) 1i32 1i32
+    := next = julian_midnight (year_number y + 1i32) 1i32 1i32
+    day_window { first = start - 14.0 / 24.0; last = next + 12.0 / 24.0 }
+
+:= window_holds (outer : day_window) (inner : day_window) : bool =
+    window_first outer <= window_first inner && window_last inner <= window_last outer
+
+:= day_from_civil (d : daf_bytes) (c : civil_date) (zone : option zone_offset) : option day_charts =
+    := w = window_of c zone
+    := count = hourly_count w
+    := step = (window_last w - window_first w) / (conv (count - 1i32) : f64)
+    day_from_file d (window_first w) step count
+
+:= cross_cosines (x : body) (y : body) (harmonics : i32) (ca : chart_positions) (cb : chart_positions) : list f64 =
+    cosines_of (spectrum_of (longitude_of x ca - longitude_of y cb) harmonics)
+
+:= widen_over (x : body) (y : body) (harmonics : i32) (ca : chart_positions)
+    (acc : option (list (f64 * f64))) (cb : chart_positions)
+    : option (list (f64 * f64))
+    =
+    := xs = cross_cosines x y harmonics ca cb
+    ?= acc ?|
+    | Some bounds => Some (widen bounds xs)
+    | None => Some (xs |> listm::map seed)
+
+:= cross_bounds (a : day_charts) (b : day_charts) (x : body) (y : body) (harmonics : i32) : option (list (f64 * f64)) =
+    := over_b = \ (acc : option (list (f64 * f64))) (ca : chart_positions) =>
+        charts_in b |> listm::fold (widen_over x y harmonics ca) acc
+    charts_in a |> listm::fold over_b None
+
+:= add_bound (acc : f64 * f64 * i32) (bound : f64 * f64) : f64 * f64 * i32 =
+    := lo, hi, n = acc
+    := l, h = bound
+    lo + l, hi + h, n + 1i32
+
+:= pair_terms (a : day_charts) (b : day_charts) (harmonics : i32) (acc : f64 * f64 * i32) (pair : body * body)
+    : f64 * f64 * i32
+    =
+    := x, y = pair
+    ?= cross_bounds a b x y harmonics ?|
+    | Some bounds => bounds |> listm::fold add_bound acc
+    | None => acc
+
+:= with_every (x : body) : list (body * body) = all_bodies () |> listm::map (\ (y : body) => x, y)
+
+:= all_pairs () : list (body * body) = all_bodies () |> listm::map with_every |> listm::concat
+
+:= score_bounds (a : day_charts) (b : day_charts) (harmonics : i32) : option score_interval =
+    := lo, hi, n = all_pairs () |> listm::fold (pair_terms a b harmonics) (0.0, 0.0, 0i32)
+    := count = (conv n : f64)
+    ? n > 0i32 ?> Some (score_interval { low = lo / count; high = hi / count; terms = n }) |: None
+
+
+:! !! peak_speed = f64
+
+:= peak_speed_of (b : body) : peak_speed =
+    ?= b ?|
+    | BodySun => peak_speed 1.06
+    | BodyMoon => peak_speed 16.0
+    | BodyMercury => peak_speed 2.25
+    | BodyVenus => peak_speed 1.3
+    | BodyMars => peak_speed 0.82
+    | BodyJupiter => peak_speed 0.25
+    | BodySaturn => peak_speed 0.14
+    | BodyRahu => peak_speed 0.3
+    | BodyKetu => peak_speed 0.3
+
+:= speed_value ((peak_speed v) : peak_speed) : f64 = v
+
+:= step_of ((day_charts day) : day_charts) : f64 = day::step
+
+:= drift_per_harmonic (a : day_charts) (b : day_charts) (x : body) (y : body) : f64 =
+    rad (speed_value (peak_speed_of x) * step_of a * 0.5 + speed_value (peak_speed_of y) * step_of b * 0.5)
+
+:~ ^ loosen (bounds : list (f64 * f64)) (k : i32) (drift : f64) : list (f64 * f64) =
+    ?= bounds ?|
+    | bound :: rest =>
+        := lo, hi = bound
+        := slack = drift * (conv (k + 1i32) : f64)
+        := low = ? lo - slack < -1.0 ?> -1.0 |: lo - slack
+        := high = ? hi + slack > 1.0 ?> 1.0 |: hi + slack
+        (low, high) :: loosen rest (k + 1i32) drift
+    | [] => []
+
+:= certified_terms (a : day_charts) (b : day_charts) (harmonics : i32) (acc : f64 * f64 * i32) (pair : body * body)
+    : f64 * f64 * i32
+    =
+    := x, y = pair
+    ?= cross_bounds a b x y harmonics ?|
+    | Some bounds => loosen bounds 0i32 (drift_per_harmonic a b x y) |> listm::fold add_bound acc
+    | None => acc
+
+:= certified_score (a : day_charts) (b : day_charts) (harmonics : i32) : option score_interval =
+    := lo, hi, n = all_pairs () |> listm::fold (certified_terms a b harmonics) (0.0, 0.0, 0i32)
+    := count = (conv n : f64)
+    ? n > 0i32 ?> Some (score_interval { low = lo / count; high = hi / count; terms = n }) |: None
+
+:= score_low ((score_interval s) : score_interval) : f64 = s::low
+
+:= score_high ((score_interval s) : score_interval) : f64 = s::high
+
+:= score_terms ((score_interval s) : score_interval) : i32 = s::terms
+
+:~ ^ nth_value (xs : list f64) (k : i32) : f64 =
+    ?= xs ?|
+    | x :: rest => ? k <= 0i32 ?> x |: nth_value rest (k - 1i32)
+    | [] => 0.0
+
+:= near (a : f64) (b : f64) : bool = abs (a - b) < 0.000000001
+
+:= all_near (target : f64) (xs : list f64) : bool =
+    xs |> listm::fold (\ (ok : bool) (v : f64) => ok && near v target) !+
+
+:= at_zero (b : body) : body * f64 = b, 0.0
+
+:= moon_at (moon : f64) (b : body) : body * f64 = b, (? body_rank b = 1i32 ?> moon |: 0.0)
+
+
+:= keep_chart (acc : list chart_positions) (c : option chart_positions) : list chart_positions =
+    ?= c ?|
+    | Some x => x :: acc
+    | None => acc
+
+:= day_of_moons (moons : list f64) : option day_charts =
+    := charts = moons |> listm::map (\ (m : f64) => chart_of (all_bodies () |> listm::map (moon_at m)))
+    day_charts_of 2461345.5 0.5 (charts |> listm::fold keep_chart [])
+
+:~ ^ nth_bound (xs : list (f64 * f64)) (k : i32) : f64 * f64 =
+    ?= xs ?|
+    | x :: rest => ? k <= 0i32 ?> x |: nth_bound rest (k - 1i32)
+    | [] => 0.0, 0.0
+
+///> rust
+:# a_separation_of_zero_resonates_in_every_harmonic =
+    := c = cosines_of (spectrum_of 0.0 12i32)
+    := count : i32 = listm::length c
+    (count, all_near 1.0 c, all_near 0.0 (sines_of (spectrum_of 0.0 12i32))) |> _assert_eq (12i32, !+, !+)
+
+///> rust
+:# forty_degrees_is_one_full_turn_in_the_ninth_harmonic_which_is_the_navamsa =
+    := c = cosines_of (spectrum_of 40.0 12i32)
+    (near (nth_value c 8i32) 1.0, near (nth_value c 0i32) 1.0) |> _assert_eq (!+, !-)
+
+///> rust
+:# two_full_charts_give_eighty_one_pair_spectra =
+    ?= chart_of (all_bodies () |> listm::map at_zero) ?|
+    | Some a =>
+        := count : i32 = listm::length (cross_spectra a a 12i32)
+        count |> _assert_eq 81i32
+    | None => failwith "nine bodies make a chart"
+
+///> rust
+:# a_short_position_list_is_not_a_chart =
+    (chart_of [ (BodySun, 0.0) ] |> optionm::map (\ (_ : chart_positions) => 1i32)) |> _assert_eq None
+
+///> rust
+:# a_bare_list_is_not_a_chart fails "(chart_positions : *)" =
+    cross_spectra [] [] 12i32 |> ignore
+
+///> rust
+:# a_chart_read_from_de440s_places_the_moon_where_swiss_ephemeris_does =
+    ?= env::try_get_environment_variable "SPIRAL_DE440S" |> optionm::bind ephemeris_at ?|
+    | Some d =>
+        ?= chart_from_file d 2451544.5 ?|
+        | Some c => (abs (moon_in c - 193.43114117427731) * 3600.0 < 0.05) |> _assert_eq !+
+        | None => failwith "the de440s file covers 2000"
+    | None => failwith "SPIRAL_DE440S must name a readable de440s.bsp"
+
+///> rust
+:# a_day_keeps_the_extremes_of_every_harmonic_instead_of_their_mean =
+    := charts =
+        [ 0.0; 20.0; 40.0 ] |> listm::map (\ (m : f64) => chart_of (all_bodies () |> listm::map (moon_at m)))
+    ?= charts ?|
+    | [ Some a; Some b; Some c ] =>
+        := envelope =
+            day_charts_of 2461345.5 0.5 [ a; b; c ]
+            |> optionm::bind (\ (d : day_charts) => envelope_of d BodyMoon BodySun 12i32)
+        ?= envelope ?|
+        | Some e =>
+            := ninth_low, ninth_high = nth_bound (bounds_of e) 8i32
+            := first_low, first_high = nth_bound (bounds_of e) 0i32
+            (near ninth_low -1.0, near ninth_high 1.0, near first_high 1.0, first_low > 0.76)
+            |> _assert_eq (!+, !+, !+, !+)
+        | None => failwith "three charts make a day"
+    | _ => failwith "nine bodies make a chart"
+
+///> rust
+:# one_chart_is_not_a_day =
+    ?= chart_of (all_bodies () |> listm::map at_zero) ?|
+    | Some a => (day_charts_of 2461345.5 0.5 [ a ] |> optionm::map day_count) |> _assert_eq None
+    | None => failwith "nine bodies make a chart"
+
+///> rust
+:# two_fixed_days_score_one_exact_value_over_all_972_terms =
+    ?= day_of_moons [ 0.0; 0.0 ] ?|
+    | Some d =>
+        ?= score_bounds d d 12i32 ?|
+        | Some s => (score_terms s, near (score_low s) 1.0, near (score_high s) 1.0) |> _assert_eq (972i32, !+, !+)
+        | None => failwith "two days give a score"
+    | None => failwith "two charts make a day"
+
+///> rust
+:# an_unknown_birth_time_widens_the_score_into_an_interval_that_holds_every_instant =
+    := scores =
+        day_of_moons [ 0.0; 0.0 ]
+        |> optionm::bind (\ (fixed : day_charts) =>
+            day_of_moons [ 0.0; 20.0; 40.0 ]
+            |> optionm::bind (\ (wide : day_charts) => score_bounds wide fixed 12i32)
+            |> optionm::bind (\ (range : score_interval) =>
+                day_of_moons [ 20.0; 20.0 ]
+                |> optionm::bind (\ (middle : day_charts) => score_bounds middle fixed 12i32)
+                |> optionm::map (\ (point : score_interval) => range, point)))
+    ?= scores ?|
+    | Some (range, point) =>
+        := inside = score_low range <= score_low point && score_high point <= score_high range
+        (score_low range < score_high range, inside) |> _assert_eq (!+, !+)
+    | None => failwith "charts make days and days give scores"
+
+///> rust
+:# the_certified_score_contains_the_sampled_score_and_stays_within_one =
+    := scores =
+        day_of_moons [ 0.0; 0.0 ]
+        |> optionm::bind (\ (fixed : day_charts) =>
+            day_of_moons [ 0.0; 20.0; 40.0 ]
+            |> optionm::bind (\ (wide : day_charts) =>
+                score_bounds wide fixed 12i32
+                |> optionm::bind (\ (sampled : score_interval) =>
+                    certified_score wide fixed 12i32 |> optionm::map (\ (sure : score_interval) => sampled, sure))))
+    ?= scores ?|
+    | Some (sampled, sure) =>
+        := holds = score_low sure <= score_low sampled && score_high sampled <= score_high sure
+        (holds, score_low sure >= -1.0, score_high sure <= 1.0, score_low sure < score_low sampled)
+        |> _assert_eq (!+, !+, !+, !+)
+    | None => failwith "charts make days and days give scores"
+
+///> rust
+:# a_bare_float_is_not_a_peak_speed fails "(peak_speed : *)" =
+    speed_value 15.5 |> ignore
+
+///> rust
+:# an_unknown_zone_widens_the_civil_day_to_fifty_hours_covering_every_zone =
+    ?= civil_date_of 2461345.5 ?|
+    | Some c =>
+        := wide = window_of c None
+        := inside = zone_window_inside c wide
+        (hourly_count wide, inside -12.0, inside 0.0, inside 14.0) |> _assert_eq (51i32, !+, !+, !+)
+    | None => failwith "2461345.5 is a midnight"
+
+///> rust
+:# a_known_zone_gives_twenty_five_hourly_charts =
+    := count = civil_date_of 2461345.5 |> optionm::bind (\ (c : civil_date) =>
+        zone_offset_of -3.0 |> optionm::map (\ (z : zone_offset) => hourly_count (window_of c (Some z))))
+    count |> _assert_eq (Some 25i32)
+
+///> rust
+:# a_noon_is_not_a_civil_date_and_fifteen_hours_is_not_a_zone =
+    (civil_date_of 2461345.0 |> optionm::map midnight_of, zone_offset_of 15.0 |> optionm::map hours_of)
+    |> _assert_eq (None, None)
+
+:= day_inside_year (y : civil_year) (m : i32) (d : i32) : bool =
+    ?= civil_date_of (julian_midnight (year_number y) m d) ?|
+    | Some c => window_holds (year_window y) (window_of c None)
+    | None => !-
+
+///> rust
+:# a_year_window_holds_the_no_zone_window_of_its_first_middle_and_last_day =
+    ?= civil_year_of 1975i32 ?|
+    | Some y =>
+        := first, middle = day_inside_year y 1i32 1i32, day_inside_year y 7i32 2i32
+        (first, middle, day_inside_year y 12i32 31i32) |> _assert_eq (!+, !+, !+)
+    | None => failwith "1975 is a civil year"
+
+///> rust
+:# a_year_before_1850_is_not_a_civil_year =
+    (civil_year_of 1849i32 |> optionm::map year_number) |> _assert_eq None

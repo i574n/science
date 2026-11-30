@@ -1,0 +1,68 @@
+///- --package .
+:# chart_precision static =
+    :< testing
+
+:< sm'_operators
+:< jyotish
+:< chart
+:< moon_span
+:< vargas
+:< global_school
+
+:| chart_precision =
+    | AtInstant : f64
+    | OnCivilDay : civil_date
+    | InCivilYear : civil_year
+
+:= every_sign () : list i32 = lagna_numbers (day_only_lagna ())
+
+:= lagna_under (p : chart_precision) (sign_at : f64 -> i32) : lagna_set =
+    ?= p ?|
+    | AtInstant jd => lagna_of_sign (sign_at jd) |> optionm'::default_value (day_only_lagna ())
+    | OnCivilDay _ => day_only_lagna ()
+    | InCivilYear _ => day_only_lagna ()
+
+:= whole_zodiac (v : varga) : varga_set = varga_span v (sidereal_longitude 0.0) (sidereal_longitude 359.99)
+
+:= navamsa_under (p : chart_precision) (moon_at : f64 -> sidereal_longitude) (day_span : civil_date -> option moon_span) : varga_set =
+    ?= p ?|
+    | AtInstant jd => varga_span Navamsa (moon_at jd) (moon_at jd)
+    | OnCivilDay c =>
+        ?= day_span c ?|
+        | Some s => span_navamsas s
+        | None => whole_zodiac Navamsa
+    | InCivilYear _ => whole_zodiac Navamsa
+
+:= no_span (_ : civil_date) : option moon_span = None
+
+:= pada_28_span (_ : civil_date) : option moon_span =
+    pada_index_of 27i32 |> optionm::map (\ (p : pada_index) => instant_span 2442500.5 p)
+
+:= lagna_counts () : i32 * i32 * i32 =
+    ?= civil_date_of 2442500.5 ?|
+    | Some c =>
+        ?= civil_year_of 1975i32 ?|
+        | Some y =>
+            := count (p : chart_precision) : i32 = listm::length (lagna_signs (lagna_under p (\ (_ : f64) => 3i32)))
+            count (AtInstant 2442500.75), count (OnCivilDay c), count (InCivilYear y)
+        | None => 0i32, 0i32, 0i32
+    | None => 0i32, 0i32, 0i32
+
+:= navamsa_sets () : list (list i32) =
+    ?= civil_date_of 2442500.5 ?|
+    | Some c =>
+        ?= civil_year_of 1975i32 ?|
+        | Some y =>
+            := signs (p : chart_precision) (f : civil_date -> option moon_span) : list i32 = span_numbers (navamsa_under p (\ (_ : f64) => sidereal_longitude 202.0) f)
+            [ signs (AtInstant 2442500.75) no_span; signs (OnCivilDay c) pada_28_span; signs (OnCivilDay c) no_span; signs (InCivilYear y) no_span ]
+        | None => []
+    | None => []
+
+///> rust
+:# a_lagna_is_one_sign_at_an_instant_and_every_sign_over_a_day_or_a_year =
+    lagna_counts () |> _assert_eq (1i32, 12i32, 12i32)
+
+///> rust
+:# the_navamsa_narrows_from_every_sign_over_a_year_to_the_day_span_to_one_sign_at_an_instant =
+    := all = [ 1i32; 2i32; 3i32; 4i32; 5i32; 6i32; 7i32; 8i32; 9i32; 10i32; 11i32; 12i32 ]
+    navamsa_sets () |> _assert_eq [ [ 1i32 ]; [ 4i32 ]; all; all ]

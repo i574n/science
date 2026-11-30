@@ -1,0 +1,167 @@
+///- --package .
+:# station_emit static =
+    :< testing
+
+:< sm'_operators
+
+:= name_at (i : i32) : string =
+    ?= place::place_at i ?|
+    | Some p => place::place_name p
+    | None => ""
+
+:= lat_at (i : i32) : f64 =
+    ?= place::place_at i ?|
+    | Some p => place::place_latitude p
+    | None => 0.0
+
+:= lon_at (i : i32) : f64 =
+    ?= place::place_at i ?|
+    | Some p => place::place_longitude p
+    | None => 0.0
+
+:= elevation_at (i : i32) : f64 =
+    ?= place::place_at i ?|
+    | Some p => place::place_elevation p
+    | None => 0.0
+
+:= geonames_at (i : i32) : string =
+    ?= place::place_at i ?|
+    | Some p => "" ++#? place::place_geonames p
+    | None => ""
+
+:= near_place (p : place::place) (s : station_select::station) : bool =
+    := lat = place::place_latitude p
+    := lon = place::place_longitude p
+    station_select::km_between lat lon (station_select::station_lat s) (station_select::station_lon s) <= 50.0
+
+:= near_city (i : i32) (s : station_select::station) : bool =
+    ?= place::place_at i ?|
+    | Some p => near_place p s
+    | None => !-
+
+:= candidate_for
+    (dly_dir : string) (p : place::place) (s : station_select::station)
+    : option station_select::candidate
+    =
+    := text = file_system::read_text_or_empty (dly_dir ++# "/" ++# station_select::station_id s ++# ".dly")
+    := lat = place::place_latitude p
+    := lon = place::place_longitude p
+    := elevation = place::place_elevation p
+    ? text = ""
+    ?> None
+    |: Some (station_select::candidate_of lat lon elevation s (station_select::completeness_of text))
+
+:= completeness_json (c : station_select::completeness) : string =
+    := tmax, tmin, prcp = station_select::completeness_parts c
+    "{\"tmax\":" ++#? tmax ++# ",\"tmin\":" ++#? tmin ++# ",\"prcp\":" ++#? prcp ++# "}"
+
+:= selection_json (s : station_select::selection) : string =
+    ?= s ?|
+    | station_select::Selected x =>
+        := c = station_select::pick_of x
+        "{\"result\":\"Selected\",\"station\":\""
+        ++# station_select::station_id (station_select::place_of c)
+        ++# "\",\"km\":"
+        ++#? station_select::km_of c
+        ++# ",\"elevation_diff_m\":"
+        ++#? station_select::elevation_diff_of c
+        ++# ",\"completeness\":"
+        ++# completeness_json (station_select::complete_of c)
+        ++# ",\"qualifying\":"
+        ++#? station_select::qualifying_of x
+        ++# "}"
+    | station_select::NotApplicable n => "{\"result\":\"NotApplicable\",\"candidates\":" ++#? n ++# "}"
+
+:= element_json
+    (v1 : station_select::selection) (cands : array station_select::candidate) (e : station_select::element)
+    : string
+    =
+    := v2 = station_select::select_per_element e cands
+    := body =
+        ?= v2 ?|
+        | station_select::PerElement x =>
+            := c = station_select::element_pick_of x
+            "{\"result\":\"Selected\",\"station\":\""
+            ++# station_select::station_id (station_select::place_of c)
+            ++# "\",\"km\":"
+            ++#? station_select::km_of c
+            ++# ",\"elevation_diff_m\":"
+            ++#? station_select::elevation_diff_of c
+            ++# ",\"completeness\":"
+            ++#? station_select::element_share e (station_select::complete_of c)
+            ++# ",\"qualifying\":"
+            ++#? station_select::element_qualifying_of x
+        | station_select::ElementNotApplicable n => "{\"result\":\"NotApplicable\",\"candidates\":" ++#? n
+    "\"" ++# station_select::element_name e ++# "\":" ++# body ++# ",\"agrees_with_v1\":"
+    ++# "\""
+    ++# station_select::agreement_name (station_select::agrees_with_v1 v1 v2)
+    ++# "\""
+    ++# "}"
+
+:= v2_json (v1 : station_select::selection) (cands : array station_select::candidate) : string =
+    (
+        "{\"rule\":\"v2 (NHT-WS-BEYOND note 8): per element, the nearest station within 50 km and 300 m that is at "
+        ^^ "least 90 "
+    )
+    ++# "pct complete for that element; shown beside v1, never merged\","
+    ++# element_json v1 cands station_select::Tmax
+    ++# ","
+    ++# element_json v1 cands station_select::Tmin
+    ++# ","
+    ++# element_json v1 cands station_select::Prcp
+    ++# "}"
+
+:= city_json (stations : array station_select::station) (dly_dir : string) (p : place::place) : string =
+    := near : array station_select::station = stations |> arraym::filter (near_place p)
+    := cands : array station_select::candidate = near |> am'::choose (candidate_for dly_dir p)
+    "{\"city\":\""
+    ++# place::place_name p
+    ++# "\",\"point\":["
+    ++#? place::place_latitude p
+    ++# ","
+    ++#? place::place_longitude p
+    ++# "],\"city_elevation_m\":"
+    ++#? place::place_elevation p
+    ++# ",\"elevation_source\":\"GeoNames cities1000 dem, geonameid "
+    ++#? place::place_geonames p
+    ++# " (zip sha16 1d4077f4e250a64f)\",\"stations_within_50_km\":"
+    ++#? (am'::length near : i32)
+    ++# ",\"with_records\":"
+    ++#? (am'::length cands : i32)
+    ++# ",\"v1\":"
+    ++# selection_json (station_select::select cands)
+    ++# ",\"v2\":"
+    ++# v2_json (station_select::select cands) cands
+    ++# "}"
+
+:= city_step (stations : array station_select::station) (dly_dir : string) (acc : string) (p : place::place) : string =
+    := piece = city_json stations dly_dir p
+    ? acc = "" ?> piece |: acc ++# "," ++# piece
+
+:= main () : i32 =
+    := stations : array station_select::station =
+        sm'::split "\n" (file_system::read_all_text (env::get_environment_variable "STATIONS"))
+        |> array
+        |> am'::choose station_select::station_of
+    := dly_dir = env::get_environment_variable "DLY_DIR"
+    := cities : array i32 = arraym::init (dyn 5i32) (\ i => i)
+    console::write_line (
+        (
+            "{\"scheme\":\"nht-ws-beyond-station-selection/1\",\"rule\":\"v1 (NHT-WS-BEYOND note 2): nearest "
+            ^^ "GHCN-Daily station "
+        )
+        ++# (
+            "within 50 km and 300 m elevation difference with >= 90 pct complete TMAX, TMIN and PRCP over "
+            ^^ "2001-01-01..2020-12-31, "
+        )
+        ++# (
+            "a day counting only with a value and a blank QC flag; ties to the nearer; none qualifying = "
+            ^^ "NotApplicable\""
+        )
+        ++# ",\"stations_parsed\":"
+        ++#? (am'::length stations : i32)
+        ++# ",\"cities\":["
+        ++# (place::known_places () |> listm::fold (city_step stations dly_dir) "")
+        ++# "]}"
+    )
+    0i32

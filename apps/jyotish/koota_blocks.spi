@@ -1,0 +1,29 @@
+///- --package .
+:# koota_blocks static =
+    :< testing
+
+:< sm'_operators
+:< koota
+
+:= pada_score (k : partners -> f64) (b : i32) (g : i32) : f64 =
+    moon_place_of_pada b |> optionm::bind (\ bp => moon_place_of_pada g |> optionm::map (\ gp => k (partners_of bp gp))) |> optionm'::default_value (0.0 - 1.0)
+
+:= block_mean (k : partners -> f64) (b : i32) (g : i32) : f64 =
+    := score = dyn (\ (x : i32) (y : i32) => pada_score k x y)
+    := four = dyn 4i32
+    := total = listm::init four (\ (i : i32) => i) |> listm::fold (\ (s : f64) (i : i32) => listm::init four (\ (j : i32) => j) |> listm::fold (\ (t : f64) (j : i32) => t + score (4i32 * b + i) (4i32 * g + j)) s) 0.0
+    total / 16.0
+
+:= cells_where (f : i32 -> i32 -> bool) : i32 =
+    := n = dyn 27i32
+    listm::init n (\ (b : i32) => b) |> listm::fold (\ (acc : i32) (b : i32) => listm::init n (\ (g : i32) => g) |> listm::fold (\ (c : i32) (g : i32) => ? f b g ?> c + 1i32 |: c) acc) 0i32
+
+:= differs (k : partners -> f64) (b : i32) (g : i32) : bool =
+    := d = block_mean k b g - pada_score k (4i32 * b) (4i32 * g)
+    d * d > 0.000000000001
+
+///> rust
+///> gleam
+:# a_nakshatra_only_koota_is_its_own_block_mean_and_a_sign_koota_is_not =
+    (cells_where (differs (dyn (tara_by Classical))), cells_where (differs (dyn gana_points)), cells_where (differs (dyn nadi_points)), cells_where (differs (dyn (bhakoot_by Classical))) > 0i32)
+    |> _assert_eq (0i32, 0i32, 0i32, !+)

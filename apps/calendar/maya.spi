@@ -1,0 +1,110 @@
+///- --package .
+:# maya static =
+    :< testing
+
+:< sm'_operators
+:< calendar_axis
+
+:! !! correlation = { name : string; jdn : i32 }
+
+:== long_count = { baktun : i32; katun : i32; tun : i32; winal : i32; kin : i32 }
+
+:== tzolkin = { number : i32; name : i32 }
+
+:== haab = { month : i32; day : i32 }
+
+:= gmt () : correlation = correlation { name = "GMT"; jdn = 584283i32 }
+
+:= lounsbury () : correlation = correlation { name = "Lounsbury"; jdn = 584285i32 }
+
+:= correlation_name ((correlation c) : correlation) : string = c::name
+
+:= epoch_rd ((correlation c) : correlation) : i32 = c::jdn - 1721425i32
+
+:= amod (x : i32) (m : i32) : i32 = fmod (x - 1i32) m + 1i32
+
+:= days_since_epoch (c : correlation) (r : rata_die) : i32 = rd_value r - epoch_rd c
+
+:= long_count_of (c : correlation) (r : rata_die) : long_count =
+    := d = days_since_epoch c r
+    {
+        baktun = fdiv d 144000i32
+        katun = fdiv (fmod d 144000i32) 7200i32
+        tun = fdiv (fmod d 7200i32) 360i32
+        winal = fdiv (fmod d 360i32) 20i32
+        kin = fmod d 20i32
+    }
+
+:= rd_of_long_count (c : correlation) (l : long_count) : rata_die =
+    rata_die (epoch_rd c + l::baktun * 144000i32 + l::katun * 7200i32 + l::tun * 360i32 + l::winal * 20i32 + l::kin)
+
+:= tzolkin_of (c : correlation) (r : rata_die) : tzolkin =
+    := d = days_since_epoch c r
+    { number = amod (d + 4i32) 13i32; name = amod (d + 20i32) 20i32 }
+
+:= haab_of (c : correlation) (r : rata_die) : haab =
+    := h = fmod (days_since_epoch c r + 348i32) 365i32
+    { month = fdiv h 20i32 + 1i32; day = fmod h 20i32 }
+
+:= lord_of_night (c : correlation) (r : rata_die) : i32 = amod (days_since_epoch c r) 9i32
+
+:= lc (l : long_count) : i32 * i32 * i32 * i32 * i32 = l::baktun, l::katun, l::tun, l::winal, l::kin
+
+:= day (y : i32) (m : i32) (d : i32) : rata_die = rata_die (fixed_of y m d)
+
+:~ ^ round_trip_misses (c : correlation) (r : i32) (last : i32) (acc : i32) : i32 =
+    ? r > last
+    ?> acc
+    |:
+        := back = rd_value (rd_of_long_count c (long_count_of c (rata_die r)))
+        round_trip_misses c (r + 1i32) last (? back = r ?> acc |: acc + 1i32)
+
+///> rust
+:# the_2012_12_21_completion_is_13_0_0_0_0_4_ajaw_3_kankin_under_gmt =
+    := r = day 2012i32 12i32 21i32
+    (
+        lc (long_count_of (gmt ()) r),
+        (tzolkin_of (gmt ()) r)::number,
+        (tzolkin_of (gmt ()) r)::name,
+        (haab_of (gmt ()) r)::month,
+        (haab_of (gmt ()) r)::day
+    )
+    |> _assert_eq ((13i32, 0i32, 0i32, 0i32, 0i32), 4i32, 20i32, 14i32, 3i32)
+
+///> rust
+:# the_epoch_is_4_ajaw_8_kumku_and_rd_minus_1137142 =
+    := r = rata_die (epoch_rd (gmt ()))
+    (
+        rd_value r,
+        (tzolkin_of (gmt ()) r)::number,
+        (tzolkin_of (gmt ()) r)::name,
+        (haab_of (gmt ()) r)::month,
+        (haab_of (gmt ()) r)::day
+    )
+    |> _assert_eq (0i32 - 1137142i32, 4i32, 20i32, 18i32, 8i32)
+
+///> rust
+:# the_long_count_round_trips_over_a_full_calendar_round =
+    := start = rd_value (day 2012i32 12i32 21i32)
+    round_trip_misses (gmt ()) start (start + 18979i32) 0i32 |> _assert_eq 0i32
+
+///> rust
+:# the_correlation_choice_moves_every_date_by_two_days =
+    := r = day 2026i32 11i32 22i32
+    (lc (long_count_of (gmt ()) r), lc (long_count_of (lounsbury ()) r))
+    |> _assert_eq ((13i32, 0i32, 14i32, 2i32, 4i32), (13i32, 0i32, 14i32, 2i32, 2i32))
+
+///> rust
+:# a_bare_jdn_is_not_a_correlation fails "(correlation : *)" =
+    epoch_rd 584283i32 |> ignore
+
+///> rust
+:# the_lord_of_the_night_is_g9_at_the_epoch_and_at_13_0_0_0_0_and_cycles_in_nine =
+    := r = day 2012i32 12i32 21i32
+    (
+        lord_of_night (gmt ()) (rata_die (epoch_rd (gmt ()))),
+        lord_of_night (gmt ()) r,
+        lord_of_night (gmt ()) (rata_die (rd_value r + 1i32)),
+        lord_of_night (gmt ()) (rata_die (rd_value r + 9i32))
+    )
+    |> _assert_eq (9i32, 9i32, 1i32, 9i32)

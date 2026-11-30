@@ -1,0 +1,122 @@
+///- --package .
+:# w43_derive static =
+    :< testing
+
+:< sm'_operators
+:< w43
+:< kuttaka
+
+:! !! self_reading = { base : i32; anchor : i32 }
+
+:! !! derived_offset = { base : i32; anchor : i32; leading : i32; value : i32; offset : i32 }
+
+:= self_reading_of (b : i32) : option self_reading =
+    ? b > 10i32 && b < 100i32 && b % 10i32 < b && b / 10i32 < b
+    ?> Some (self_reading { base = b; anchor = 1900i32 + b })
+    |: None
+
+:= tail_value ((self_reading s) : self_reading) : i32 = (s::base / 10i32) * s::base + s::base % 10i32
+
+:= century_preserving (o : i32) : bool = o % 100i32 = 0i32
+
+:~ ^ candidates (s : self_reading) (d : i32) (acc : list derived_offset) : list derived_offset =
+    := (self_reading r) = s
+    ? d >= r::base
+    ?> acc
+    |:
+        := v = d * r::base * r::base + tail_value s
+        := o = v - r::anchor
+        := next =
+            ? o > 0i32 && century_preserving o
+            ?> derived_offset { base = r::base; anchor = r::anchor; leading = d; value = v; offset = o } :: acc
+            |: acc
+        candidates s (d + 1i32) next
+
+:= derive (s : self_reading) : option derived_offset =
+    ?= candidates s 1i32 [] ?|
+    | only :: [] => Some only
+    | _ => None
+
+:= offset_of ((derived_offset d) : derived_offset) : i32 = d::offset
+
+:= canonical_value ((offset o) : offset) : i32 = o
+
+:= leading_of ((derived_offset d) : derived_offset) : i32 = d::leading
+
+:~ ^ count_bases (b : i32) (last : i32) (unique : i32) (any : i32) : i32 * i32 =
+    ? b > last
+    ?> unique, any
+    |:
+        ?= self_reading_of b ?|
+        | Some s =>
+            := n : i32 = listm::length (candidates s 1i32 [])
+            count_bases (b + 1i32) last (? n = 1i32 ?> unique + 1i32 |: unique) (? n >= 1i32 ?> any + 1i32 |: any)
+        | None => count_bases (b + 1i32) last unique any
+
+:~ ^ is_prime_from (n : i32) (k : i32) : bool = ? k * k > n ?> !+ |? n % k = 0i32 ?> !- |: is_prime_from n (k + 1i32)
+
+:= is_prime (n : i32) : bool = n > 1i32 && is_prime_from n 2i32
+
+:~ ^ smallest_qualifying (b : i32) : option i32 =
+    ? b > 99i32
+    ?> None
+    |:
+        := ok =
+            ?= self_reading_of b ?|
+            | Some s =>
+                ?= derive s ?|
+                | Some _ => is_prime b
+                | None => !-
+            | None => !-
+        ? ok ?> Some b |: smallest_qualifying (b + 1i32)
+
+///> rust
+:# base_43_forces_the_leading_symbol_w_and_the_offset_57400 =
+    ?= self_reading_of 43i32 |> optionm::bind derive ?|
+    | Some d => (leading_of d, digit_char (leading_of d), offset_of d) |> _assert_eq (32i32, "W", 57400i32)
+    | None => failwith "base 43 has exactly one century-preserving self-reading"
+
+///> rust
+:# the_derived_offset_is_the_canonical_one_so_the_hardcode_is_a_consequence =
+    ?= self_reading_of 43i32 |> optionm::bind derive ?|
+    | Some d => (offset_of d = canonical_value (canonical_offset ())) |> _assert_eq !+
+    | None => failwith "base 43 derives"
+
+///> rust
+:# the_anchor_reads_its_own_base_in_both_numerals =
+    ?= self_reading_of 43i32 |> optionm::bind derive ?|
+    | Some d =>
+        (code_of_value (1943i32 + offset_of d) |> optionm::map code_text, (1943i32 + offset_of d) % 100i32)
+        |> _assert_eq (Some "W43", 43i32)
+    | None => failwith "base 43 derives"
+
+///> rust
+:# across_bases_11_to_99_the_two_properties_leave_26_unique_systems_of_47_with_a_positive_solution =
+    count_bases 11i32 99i32 0i32 0i32 |> _assert_eq (26i32, 47i32)
+
+///> rust
+:# a_bare_number_is_not_a_derived_offset fails "(derived_offset : *)" =
+    offset_of 57400i32 |> ignore
+
+///> rust
+:# the_canon_is_the_pulverizers_answer_to_two_congruences =
+    ?= pulverize 1i32 (0i32 - 175i32) 1849i32 ?|
+    | Some self_read =>
+        ?= pulverize 1i32 (0i32 - 43i32) 100i32 ?|
+        | Some century =>
+            ?= crt self_read century ?|
+            | Some s =>
+                (residue_of s, modulus_of s, residue_of s / 1849i32, residue_of s - 1943i32)
+                |> _assert_eq (59343i32, 184900i32, 32i32, 57400i32)
+            | None => failwith "100 and 1849 are coprime"
+        | None => failwith "x = 43 mod 100 is solvable"
+    | None => failwith "x = 175 mod 1849 is solvable"
+
+///> rust
+:# forty_three_is_the_smallest_prime_base_holding_all_digits_and_letters_with_a_unique_self_reading =
+    (
+        smallest_qualifying 36i32,
+        self_reading_of 37i32 |> optionm::bind derive |> optionm::map offset_of,
+        self_reading_of 41i32 |> optionm::bind derive |> optionm::map offset_of
+    )
+    |> _assert_eq (Some 43i32, None, None)

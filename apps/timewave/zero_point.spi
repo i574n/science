@@ -1,0 +1,44 @@
+///- --package .
+:# zero_point static =
+    :< testing
+
+:< sm'_operators
+:< calendar_axis
+:< maya
+:< wave
+
+:! !! days_before_zero = f64
+
+:= zero_rd (c : correlation) : rata_die =
+    rd_of_long_count c { baktun = 13i32; katun = 0i32; tun = 0i32; winal = 0i32; kin = 0i32 }
+
+:= days_before (c : correlation) (r : rata_die) : option days_before_zero =
+    := d = rd_value (zero_rd c) - rd_value r
+    ? d >= 0i32 ?> Some (days_before_zero (conv d)) |: None
+
+:= value_before ((days_before_zero d) : days_before_zero) : f64 = d
+
+:= wave_on (w : wave_set) (c : correlation) (r : rata_die) : option f64 =
+    days_before c r |> optionm::map (\ (d : days_before_zero) => wave w (value_before d))
+
+:= civil (y : i32) (m : i32) (d : i32) : rata_die = rata_die (fixed_of y m d)
+
+///> rust
+:# the_zero_point_is_2012_12_21_under_gmt_and_two_days_later_under_lounsbury =
+    (ymd (zero_rd (gmt ())), ymd (zero_rd (lounsbury ())))
+    |> _assert_eq ((2012i32, 12i32, 21i32), (2012i32, 12i32, 23i32))
+
+///> rust
+:# the_wave_is_zero_on_the_zero_day_and_undefined_after_it =
+    := w = wave_set_of Kelley
+    (wave_on w (gmt ()) (civil 2012i32 12i32 21i32), wave_on w (gmt ()) (civil 2013i32 1i32 1i32))
+    |> _assert_eq (Some 0.0, None)
+
+///> rust
+:# a_day_one_week_before_reads_the_wave_at_seven =
+    := w = wave_set_of Kelley
+    wave_on w (gmt ()) (civil 2012i32 12i32 14i32) |> _assert_eq (Some (wave w 7.0))
+
+///> rust
+:# a_bare_day_count_is_not_days_before_zero fails "(days_before_zero : *)" =
+    value_before 7.0 |> ignore

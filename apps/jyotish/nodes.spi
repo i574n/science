@@ -1,0 +1,255 @@
+///- --package .
+:# nodes static =
+    :< testing
+
+:< sm'_operators
+:< astro
+:< jyotish
+:< ayanamsa_model
+:< spk_daf
+:< apparent
+:< spk_file
+
+:! !! mean_node_of_date = tropical_longitude
+
+:! !! apparent_mean_node = tropical_longitude
+
+:! !! true_node = tropical_longitude
+
+:! !! ketu = tropical_longitude
+
+:! !! true_ayanamsa = f64
+
+:| mean_node_convention =
+    | Iers2003
+    | SwissEphemeris
+
+:= mean_node_at (jd : f64) : mean_node_of_date =
+    := t = centuries jd
+    := omega = 450160.398036 + (-6962890.5431 + (7.4722 + (0.007702 - 0.00005939 * t) * t) * t) * t
+    mean_node_of_date (tropical_longitude (wrap (omega / 3600.0) 360.0))
+
+:= swiss_mean_node_at (jd : f64) : mean_node_of_date =
+    := t = centuries jd
+    := chapront = 125.0445479 - 1934.1362891 * t + 0.0020754 * t * t + t * t * t / 467441.0 - t * t * t * t / 60616000.0
+    := fitted = 0.027711 + (-0.09451 + (-0.014526 - 0.000907 * t) * t) * t
+    mean_node_of_date (tropical_longitude (wrap (chapront + fitted / 3600.0) 360.0))
+
+:= mean_node_by (c : mean_node_convention) (jd : f64) : mean_node_of_date =
+    ?= c ?|
+    | Iers2003 => mean_node_at jd
+    | SwissEphemeris => swiss_mean_node_at jd
+
+:= mean_value ((mean_node_of_date m) : mean_node_of_date) : f64 = tropical_value m
+
+:= apparent_mean_node_of (jd : f64) ((mean_node_of_date m) : mean_node_of_date) : apparent_mean_node =
+    apparent_mean_node (tropical_longitude (wrap (tropical_value m + deg (nutation_in_longitude jd)) 360.0))
+
+:= rahu_value ((apparent_mean_node r) : apparent_mean_node) : f64 = tropical_value r
+
+:= geocentric_moon (d : daf_bytes) (jd : f64) : option (f64 * f64 * f64) =
+    ?= barycentric d 301i32 jd ?|
+    | Some m => barycentric d 399i32 jd |> optionm::map (\ (e : f64 * f64 * f64) => sub m e)
+    | None => None
+
+:= true_node_from_file (d : daf_bytes) (jd : f64) : option true_node =
+    ?= geocentric_moon d jd ?|
+    | Some r =>
+        ?= geocentric_moon d (jd + 0.0001) ?|
+        | Some ahead =>
+            ?= geocentric_moon d (jd - 0.0001) ?|
+            | Some behind =>
+                := v = scale (1.0 / 0.0002) (sub ahead behind)
+                := hx, hy, _ = cross (to_ecliptic_of_date jd r) (to_ecliptic_of_date jd v)
+                Some (true_node (tropical_longitude (wrap (deg (math::atan2 hx (0.0 - hy))) 360.0)))
+            | None => None
+        | None => None
+    | None => None
+
+:= true_value_of ((true_node n) : true_node) : f64 = tropical_value n
+
+:= opposite (l : f64) : tropical_longitude = tropical_longitude (wrap (l + 180.0) 360.0)
+
+:= ketu_of_mean ((apparent_mean_node r) : apparent_mean_node) : ketu = ketu (opposite (tropical_value r))
+
+:= ketu_of_true ((true_node r) : true_node) : ketu = ketu (opposite (tropical_value r))
+
+:= ketu_value ((ketu k) : ketu) : f64 = tropical_value k
+
+:= true_ayanamsa_at (jd : f64) : true_ayanamsa =
+    true_ayanamsa (ayanamsa_degrees_of (ayanamsa_of LahiriSwissEphemeris jd) + deg (nutation_in_longitude jd))
+
+:= true_ayanamsa_degrees ((true_ayanamsa a) : true_ayanamsa) : f64 = a
+
+:= sidereal_of_date ((true_ayanamsa a) : true_ayanamsa) (t : tropical_longitude) : sidereal_longitude =
+    sidereal_longitude (wrap (tropical_value t - a) 360.0)
+
+:= sidereal_from_file (d : daf_bytes) (target : i32) (jd : f64) : option sidereal_longitude =
+    longitude_from_file d target jd
+    |> optionm::map (\ (l : f64) => sidereal_of_date (true_ayanamsa_at jd) (tropical_longitude l))
+
+:= node_rows () : list (f64 * f64 * f64 * f64 * f64 * f64) =
+    [
+        (2489302.7894799653, 25.3056649283, 25.3014561151, 285.6338179172, 285.6296091040, 284.1801109103)
+        (2397800.6255394015, 21.7971441126, 21.8023193262, 91.0109060214, 91.0160812350, 89.6616868965)
+        (2446358.29486949, 23.6554537712, 23.6587344981, 39.6968876456, 39.7001683725, 39.2650775121)
+        (2423597.2491019657, 22.7871745770, 22.7884185684, 164.9831938172, 164.9844378086, 164.1885361507)
+        (2400811.1299414486, 21.9221640044, 21.9173827894, 291.6028283731, 291.5980471581, 292.6722261737)
+        (2440227.4769357303, 23.4241810228, 23.4242864524, 4.3501203494, 4.3502257790, 3.4685930466)
+        (2470053.69143278, 24.5686131740, 24.5650306731, 224.9437483024, 224.9401658015, 223.6474061777)
+        (2480556.0024579447, 24.9644682098, 24.9668033687, 28.8016821927, 28.8040173516, 30.2261383800)
+        (2410284.5143690896, 22.2773744466, 22.2794890054, 149.9431963534, 149.9453109121, 148.4497227811)
+        (2499967.1591298715, 25.7051960184, 25.7095233689, 80.9081724816, 80.9124998321, 82.4745887635)
+        (2446344.868873655, 23.6549561311, 23.6582210569, 40.4078607095, 40.4111256354, 39.4538376726)
+        (2479088.654635311, 24.9058162753, 24.9106659777, 106.5006323995, 106.5054821020, 104.9184994688)
+    ]
+
+:= sidereal_rows () : list (i32 * f64 * f64) =
+    [
+        (10i32, 2489302.7894799653, 32.435070560005656)
+        (301i32, 2489302.7894799653, 179.88047073254396)
+        (1i32, 2489302.7894799653, 8.02757448853946)
+        (2i32, 2489302.7894799653, 77.71048407254163)
+        (4i32, 2489302.7894799653, 349.14808457878485)
+        (5i32, 2489302.7894799653, 271.82024205994253)
+        (6i32, 2489302.7894799653, 213.83313583366765)
+        (10i32, 2397800.6255394015, 204.10236740417773)
+        (301i32, 2397800.6255394015, 153.90215242978587)
+        (1i32, 2397800.6255394015, 216.30546957645998)
+        (2i32, 2397800.6255394015, 161.45161107082114)
+        (4i32, 2397800.6255394015, 224.27964563618343)
+        (5i32, 2397800.6255394015, 218.18217789701546)
+        (6i32, 2397800.6255394015, 22.54142742150945)
+        (10i32, 2446358.29486949, 182.68433466890093)
+        (301i32, 2446358.29486949, 259.4575364275434)
+        (1i32, 2446358.29486949, 199.95777949480075)
+        (2i32, 2446358.29486949, 160.37375887704326)
+        (4i32, 2446358.29486949, 151.42280350169935)
+        (5i32, 2446358.29486949, 283.9094404772684)
+        (6i32, 2446358.29486949, 213.1015518318401)
+        (10i32, 2423597.2491019657, 71.30209363073057)
+        (301i32, 2423597.2491019657, 227.07739521227384)
+        (1i32, 2423597.2491019657, 49.33579441824409)
+        (2i32, 2423597.2491019657, 50.85900208048148)
+        (4i32, 2423597.2491019657, 84.75479444357012)
+        (5i32, 2423597.2491019657, 196.44075081305982)
+        (6i32, 2423597.2491019657, 170.6490462840434)
+        (10i32, 2400811.1299414486, 293.9351698125053)
+        (301i32, 2400811.1299414486, 232.08847105778233)
+        (1i32, 2400811.1299414486, 297.06157504390364)
+        (2i32, 2400811.1299414486, 269.9427998346809)
+        (4i32, 2400811.1299414486, 359.1777228800009)
+        (5i32, 2400811.1299414486, 120.93413076234772)
+        (6i32, 2400811.1299414486, 135.7670568888377)
+        (10i32, 2440227.4769357303, 262.04944048667136)
+        (301i32, 2440227.4769357303, 106.45621424871334)
+        (1i32, 2440227.4769357303, 278.78210143303056)
+        (2i32, 2440227.4769357303, 307.8534874718595)
+        (4i32, 2440227.4769357303, 190.5726390121357)
+        (5i32, 2440227.4769357303, 162.29635441118708)
+        (6i32, 2440227.4769357303, 355.4927245285459)
+        (10i32, 2470053.69143278, 137.3038429620268)
+        (301i32, 2470053.69143278, 356.8188207218807)
+        (1i32, 2470053.69143278, 122.25931264004068)
+        (2i32, 2470053.69143278, 179.20742628927206)
+        (4i32, 2470053.69143278, 292.70781541087297)
+        (5i32, 2470053.69143278, 116.87913952362145)
+        (6i32, 2470053.69143278, 278.5347346784204)
+        (10i32, 2480556.0024579447, 51.029815412743496)
+        (301i32, 2480556.0024579447, 141.3859235810362)
+        (1i32, 2480556.0024579447, 74.67442553256605)
+        (2i32, 2480556.0024579447, 94.90024243714672)
+        (4i32, 2480556.0024579447, 59.18489863752984)
+        (5i32, 2480556.0024579447, 260.9437786931203)
+        (6i32, 2480556.0024579447, 278.6426052226163)
+        (10i32, 2410284.5143690896, 270.2713513839705)
+        (301i32, 2410284.5143690896, 132.0943914524134)
+        (1i32, 2410284.5143690896, 255.2271252597495)
+        (2i32, 2410284.5143690896, 280.0350708552401)
+        (4i32, 2410284.5143690896, 293.19521335438054)
+        (5i32, 2410284.5143690896, 191.46271801959068)
+        (6i32, 2410284.5143690896, 86.49639880111087)
+        (10i32, 2499967.1591298715, 101.20889476857224)
+        (301i32, 2499967.1591298715, 297.2892680910666)
+        (1i32, 2499967.1591298715, 84.14452630431943)
+        (2i32, 2499967.1591298715, 56.45256311735422)
+        (4i32, 2499967.1591298715, 128.0910120831653)
+        (5i32, 2499967.1591298715, 82.84398747149746)
+        (6i32, 2499967.1591298715, 205.26320600110444)
+        (10i32, 2446344.868873655, 169.38893675124731)
+        (301i32, 2446344.868873655, 69.82290056031509)
+        (1i32, 2446344.868873655, 179.31981313973986)
+        (2i32, 2446344.868873655, 143.77968609115885)
+        (4i32, 2446344.868873655, 142.97356500584348)
+        (5i32, 2446344.868873655, 283.481348907313)
+        (6i32, 2446344.868873655, 211.7154554371437)
+        (10i32, 2479088.654635311, 44.96720255524065)
+        (301i32, 2479088.654635311, 239.75491165887598)
+        (1i32, 2479088.654635311, 24.41323230415025)
+        (2i32, 2479088.654635311, 28.835219378152953)
+        (4i32, 2479088.654635311, 26.998224349183605)
+        (5i32, 2479088.654635311, 131.04518229027173)
+        (6i32, 2479088.654635311, 230.73275148153914)
+    ]
+
+:~ ^ worst_node_gaps
+    (c : mean_node_convention) (d : daf_bytes) (rows : list (f64 * f64 * f64 * f64 * f64 * f64))
+    (acc : f64 * f64 * f64 * f64 * f64)
+    : f64 * f64 * f64 * f64 * f64
+    =
+    ?= rows ?|
+    | row :: rest =>
+        := jd, aya, aya_mean, mean_apparent, mean_of_date, true_value = row
+        := wa, wm, wd, wt, wy = acc
+        := m = mean_node_by c jd
+        := gd = arc_gap (mean_value m) mean_of_date
+        := gm = arc_gap (rahu_value (apparent_mean_node_of jd m)) mean_apparent
+        := gt =
+            ?= true_node_from_file d jd ?|
+            | Some n => arc_gap (true_value_of n) true_value
+            | None => 1000000.0
+        := ga = abs (true_ayanamsa_degrees (true_ayanamsa_at jd) - aya) * 3600.0
+        := gy = abs (ayanamsa_degrees_of (ayanamsa_of LahiriSwissEphemeris jd) - aya_mean) * 3600.0
+        := keep = \ (g : f64) (w : f64) => ? g > w ?> g |: w
+        worst_node_gaps c d rest (keep ga wa, keep gm wm, keep gd wd, keep gt wt, keep gy wy)
+    | [] => acc
+
+:~ ^ worst_sidereal (d : daf_bytes) (rows : list (i32 * f64 * f64)) (n : i32) (w : f64) : i32 * f64 =
+    ?= rows ?|
+    | row :: rest =>
+        := target, jd, expected = row
+        ?= sidereal_from_file d target jd ?|
+        | Some s =>
+            := g = arc_gap (sidereal_value s) expected
+            worst_sidereal d rest (n + 1i32) (? g > w ?> g |: w)
+        | None => worst_sidereal d rest n 1000000.0
+    | [] => n, w
+
+:= milli_over (limit : f64) (g : f64) : i32 = ? g < limit ?> 0i32 |: conv (g * 1000.0)
+
+///> rust
+:# nodes_ayanamsa_and_sidereal_grahas_match_swiss_ephemeris_from_the_de440s_file =
+    ?= env::try_get_environment_variable "SPIRAL_DE440S" |> optionm::bind ephemeris_at ?|
+    | Some d =>
+        := wa, wm, wd, wt, wy = worst_node_gaps Iers2003 d (node_rows ()) (0.0, 0.0, 0.0, 0.0, 0.0)
+        := n, ws = worst_sidereal d (sidereal_rows ()) 0i32 0.0
+        (
+            milli_over 0.05 wa, milli_over 0.3 wm, milli_over 0.3 wd, milli_over 1.0 wt,
+            milli_over 0.05 wy, n, milli_over 0.05 ws
+        )
+        |> _assert_eq (0i32, 0i32, 0i32, 0i32, 0i32, 84i32, 0i32)
+    | None => failwith "SPIRAL_DE440S must name a readable de440s.bsp"
+
+///> rust
+:# ketu_sits_opposite_rahu =
+    := r = apparent_mean_node_of 2451545.0 (mean_node_at 2451545.0)
+    (abs (wrap (ketu_value (ketu_of_mean r) - rahu_value r) 360.0 - 180.0) < 0.000000001) |> _assert_eq !+
+
+///> rust
+:# a_mean_node_of_date_is_not_an_apparent_node fails "(apparent_mean_node : *)" =
+    ketu_of_mean (mean_node_at 2451545.0) |> ignore
+
+///> rust
+:# a_mean_ayanamsa_does_not_subtract_from_an_apparent_longitude fails "(true_ayanamsa : *)" =
+    sidereal_of_date (ayanamsa_of LahiriSwissEphemeris 2451545.0) (tropical_longitude 10.0) |> ignore
+

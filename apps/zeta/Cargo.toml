@@ -1,0 +1,8 @@
+[package]
+name = "zeta_height"
+version = "0.1.0"
+edition = "2024"
+
+[[bin]]
+name = "zeta_height"
+path = "zeta_height.rs"

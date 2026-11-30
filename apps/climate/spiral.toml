@@ -1,0 +1,16 @@
+packageDir = '../../deps/spiral/lib'
+packages = ['|core-', 'spiral-']
+modules = '''
+place
+gazetteer
+station_select
+station_emit
+station_hourly
+station_hourly_emit
+ghcnd_reader
+day_builder
+hourly_readers
+series_emit
+imerg_reader
+strain
+'''

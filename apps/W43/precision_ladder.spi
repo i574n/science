@@ -1,0 +1,57 @@
+///- --package .
+:# precision_ladder static =
+    :< testing
+
+:< sm'_operators
+
+:! !! ladder = list f64
+
+:= ladder_of (blurriest_to_sharpest : list f64) : option ladder = ? listm::length blurriest_to_sharpest < 3i32 ?> None |: Some (ladder blurriest_to_sharpest)
+
+:| trend =
+    | GrowsAsBlurFalls
+    | HoldsAsBlurFalls
+    | ShrinksAsBlurFalls
+
+:= magnitude (z : f64) : f64 = ? z < 0.0 ?> 0.0 - z |: z
+
+:= keep_first (acc : option f64) (z : f64) : option f64 =
+    ?= acc ?|
+    | Some a => Some a
+    | None => Some z
+
+:= ends ((ladder zs) : ladder) : f64 * f64 =
+    := first = zs |> listm::fold keep_first None
+    := last = zs |> listm::fold (\ (_ : f64) (z : f64) => z) 0.0
+    first |> optionm'::default_value 0.0, last
+
+:= trend_of (l : ladder) : trend =
+    := blurry, sharp = ends l
+    := b = magnitude blurry
+    := s = magnitude sharp
+    ? s < 0.5 * b ?> ShrinksAsBlurFalls |? s > 1.25 * b ?> GrowsAsBlurFalls |: HoldsAsBlurFalls
+
+:= survives (l : ladder) : bool =
+    := _, sharp = ends l
+    ?= trend_of l ?|
+    | ShrinksAsBlurFalls => false
+    | _ => magnitude sharp >= 1.96
+
+:= trend_rank (t : trend) : i32 =
+    ?= t ?|
+    | GrowsAsBlurFalls => 2i32
+    | HoldsAsBlurFalls => 1i32
+    | ShrinksAsBlurFalls => 0i32
+
+///> rust
+///> gleam
+:# an_effect_that_melts_as_the_window_sharpens_does_not_survive =
+    := gana = dyn (ladder_of [ 2.01; 1.36; 0.72; 0.18 ])
+    := bhakoot = dyn (ladder_of [ 0.0 - 3.43; 0.0 - 2.75; 0.0 - 2.73; 0.0 - 2.50 ])
+    := growing = dyn (ladder_of [ 1.0; 1.6; 2.4 ])
+    (gana |> optionm::map (\ (l : ladder) => trend_rank (trend_of l), survives l), bhakoot |> optionm::map (\ (l : ladder) => trend_rank (trend_of l), survives l), growing |> optionm::map (\ (l : ladder) => trend_rank (trend_of l), survives l), ladder_of [ 2.0; 2.1 ] |> optionm::map survives)
+    |> _assert_eq (Some (0i32, false), Some (1i32, true), Some (2i32, true), None)
+
+///> rust
+:# a_ladder_is_not_a_trend fails "Unification" =
+    trend_rank (ladder_of [ 2.0; 1.0; 0.5 ]) |> ignore

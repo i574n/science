@@ -1,0 +1,111 @@
+///- --package .
+:# ashtottari static =
+    :< testing
+
+:< sm'_operators
+:< astro
+:< jyotish
+:< panchang
+:< chart
+
+:! !! ashtottari_years = f64
+
+:= ashtottari_years_value ((ashtottari_years y) : ashtottari_years) : f64 = y
+
+:= ashtottari_order () : list dasha_lord = [ SunLord; MoonLord; MarsLord; MercuryLord; SaturnLord; JupiterLord; RahuLord; VenusLord ]
+
+:= ashtottari_period (l : dasha_lord) : ashtottari_years =
+    ?= l ?|
+    | SunLord => ashtottari_years 6.0
+    | MoonLord => ashtottari_years 15.0
+    | MarsLord => ashtottari_years 8.0
+    | MercuryLord => ashtottari_years 17.0
+    | SaturnLord => ashtottari_years 10.0
+    | JupiterLord => ashtottari_years 19.0
+    | RahuLord => ashtottari_years 12.0
+    | VenusLord => ashtottari_years 21.0
+    | KetuLord => ashtottari_years 0.0
+
+:= group_start (l : dasha_lord) : i32 =
+    ?= l ?|
+    | SunLord => 6i32
+    | MoonLord => 10i32
+    | MarsLord => 13i32
+    | MercuryLord => 17i32
+    | SaturnLord => 20i32
+    | JupiterLord => 23i32
+    | RahuLord => 26i32
+    | VenusLord => 3i32
+    | KetuLord => 0i32
+
+:= group_size (l : dasha_lord) : i32 =
+    ?= l ?|
+    | SunLord => 4i32
+    | MarsLord => 4i32
+    | RahuLord => 4i32
+    | _ => 3i32
+
+:= stars_from (start : i32) (nakshatra : i32) : i32 = ((nakshatra - start) % 27i32 + 27i32) % 27i32
+
+:= ashtottari_lord (nakshatra : i32) : dasha_lord =
+    ashtottari_order ()
+    |> listm::fold (\ (found : option dasha_lord) (l : dasha_lord) =>
+        ?= found ?|
+        | Some _ => found
+        | None => ? stars_from (group_start l) nakshatra < group_size l ?> Some l |: None) None
+    |> optionm'::default_value RahuLord
+
+:= birth_ashtottari (moon : sidereal_longitude) : dasha_lord * ashtottari_years =
+    := span = 360.0 / 27.0
+    := position = wrap (sidereal_value moon) 360.0
+    := index : i32 = conv (math::floor (position / span))
+    := lord = ashtottari_lord (index + 1i32)
+    := start_degrees = (conv (group_start lord - 1i32) : f64) * span
+    := elapsed = wrap (position - start_degrees) 360.0
+    := fraction = elapsed / ((conv (group_size lord) : f64) * span)
+    lord, ashtottari_years ((1.0 - fraction) * ashtottari_years_value (ashtottari_period lord))
+
+:| ashtottari_rule =
+    | AlwaysApply
+    | RahuFromLagnaLord
+
+:= rahu_condition (rahu : rashi_sign) (lagna : rashi_sign) (lagna_lord : rashi_sign) : bool =
+    := house = ((rashi_number rahu - rashi_number lagna_lord) % 12i32 + 12i32) % 12i32 + 1i32
+    := placed = house = 1i32 || house = 4i32 || house = 5i32 || house = 7i32 || house = 9i32 || house = 10i32
+    placed && rashi_number rahu <> rashi_number lagna
+
+:= ashtottari_applies (rule : ashtottari_rule) (rahu : rashi_sign) (lagna : rashi_sign) (lagna_lord : rashi_sign) : bool =
+    ?= rule ?|
+    | AlwaysApply => !+
+    | RahuFromLagnaLord => rahu_condition rahu lagna lagna_lord
+
+///> rust
+:# the_eight_lords_share_the_108_year_cycle_and_ketu_has_no_period =
+    (ashtottari_order () |> listm::fold (\ (acc : f64) (l : dasha_lord) => acc + ashtottari_years_value (ashtottari_period l)) 0.0, ashtottari_years_value (ashtottari_period KetuLord))
+    |> _assert_eq (108.0, 0.0)
+
+///> rust
+:# every_nakshatra_has_exactly_one_lord_and_the_groups_follow_pyjhora =
+    [ 6i32; 9i32; 10i32; 13i32; 17i32; 20i32; 23i32; 26i32; 27i32; 1i32; 2i32; 3i32; 5i32 ]
+    |> listm::map (\ (n : i32) => group_start (ashtottari_lord n))
+    |> _assert_eq [ 6i32; 6i32; 10i32; 13i32; 17i32; 20i32; 23i32; 26i32; 26i32; 26i32; 26i32; 3i32; 3i32 ]
+
+///> rust
+:# the_balance_runs_over_the_lords_whole_group_of_nakshatras =
+    := span = 360.0 / 27.0
+    := at = dyn (\ (deg : f64) => := l, b = birth_ashtottari (sidereal_longitude deg) in group_start l, ashtottari_years_value b)
+    := sun_half, sun_left = at (5.0 * span + 2.0 * span)
+    := rahu_half, rahu_left = at (0.0)
+    (sun_half, abs (sun_left - 3.0) < 0.000000001, rahu_half, abs (rahu_left - 6.0) < 0.000000001) |> _assert_eq (6i32, !+, 26i32, !+)
+
+///> rust
+:# rahu_must_sit_in_a_kendra_or_trikona_from_the_lagna_lord_and_not_in_the_lagna =
+    ?= rashi_of_number 1i32, rashi_of_number 5i32, rashi_of_number 9i32, rashi_of_number 2i32 ?|
+    | Some aries, Some leo, Some sag, Some taurus =>
+        (ashtottari_applies RahuFromLagnaLord leo taurus aries, ashtottari_applies RahuFromLagnaLord aries aries aries, ashtottari_applies RahuFromLagnaLord taurus sag aries, ashtottari_applies AlwaysApply taurus sag aries)
+        |> _assert_eq (!+, !-, !-, !+)
+    | _ => failwith "1, 5, 9 and 2 are signs"
+
+///> rust
+:# a_bare_float_is_not_ashtottari_years fails "(ashtottari_years : *)" =
+    ashtottari_years_value 1.0 |> ignore

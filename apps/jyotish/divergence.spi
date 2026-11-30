@@ -1,0 +1,37 @@
+///- --package .
+:# divergence static =
+    :< testing
+
+:< sm'_operators
+:< bench_rows
+:< rank_stats
+
+:= koota_line (rows : array midpoints) (g : array f64) (acc : string * i32) (name : string) : string * i32 =
+    := text, k = acc
+    := column = rows |> arraym::map (koota_of k)
+    text ++# " " ++# name ++# "=" ++#? spearman column g, k + 1i32
+
+:= fst_of (pair : string * i32) : string =
+    := text, _ = pair
+    text
+
+:= main () : i32 =
+    := text = file_system::read_all_text (env::get_environment_variable "SCORES")
+    := rows : array midpoints = sm'::split "\n" text |> array |> am'::choose midpoints_of
+    := c = rows |> arraym::map classical_of
+    := s = rows |> arraym::map simplified_of
+    := g = rows |> arraym::map global_of
+    := n : i32 = am'::length rows
+    console::write_line ("DIVERGENCE pairs=" ++#? n)
+    console::write_line ("SPEARMAN classical_global=" ++#? spearman c g ++# " simplified_global=" ++#? spearman s g)
+    console::write_line ("SPEARMAN classical_simplified=" ++#? spearman c s)
+    := tau_cs = " classical_simplified=" ++#? kendall_tau_b c s
+    console::write_line ("KENDALL_TAU_B classical_global=" ++#? kendall_tau_b c g ++# tau_cs)
+    := halves = " classical_simplified=" ++#? opposite_halves c s
+    console::write_line ("OPPOSITE_HALVES classical_global=" ++#? opposite_halves c g ++# halves)
+    := cells = quintile_table c g |> arraym::map (\ (k : i32) => sm'::show k) |> sm'::join' ","
+    console::write_line ("QUINTILES classical_by_global=" ++# cells)
+    := koota_names = [ "varna"; "vashya"; "tara"; "yoni"; "maitri"; "gana"; "bhakoot"; "nadi" ]
+    := per_koota = koota_names |> listm::fold (koota_line rows g) ("", 0i32) |> fst_of
+    console::write_line ("SPEARMAN_BY_KOOTA_VS_GLOBAL" ++# per_koota)
+    0i32

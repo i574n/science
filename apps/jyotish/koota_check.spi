@@ -1,0 +1,99 @@
+///- --package .
+:# koota_check static =
+    :< testing
+
+:< sm'_operators
+:< spk_daf
+:< spk_file
+:< moon_span
+:< koota
+
+:! !! oracle_row = { groom : pada_index; bride : pada_index; expected : list f64 }
+
+:= field (f : array string) (i : i32) : string = ? i >= 0i32 && i < (am'::length f : i32) ?> am'::index i f |: ""
+
+:= int_of (text : string) : option i32 = sm'::trim text |> convert::try_convert
+
+:= float_of (text : string) : option f64 = sm'::trim text |> convert::try_convert
+
+:= pada_of_star (star : option i32) (pad : option i32) : option pada_index =
+    ?= star ?|
+    | Some s =>
+        ?= pad ?|
+        | Some p => pada_index_of ((s - 1i32) * 4i32 + (p - 1i32))
+        | None => None
+    | None => None
+
+:= keep_float (acc : list f64) (o : option f64) : list f64 =
+    ?= o ?|
+    | Some v => v :: acc
+    | None => acc
+
+:= floats_of (f : array string) : list f64 =
+    [ 4i32; 5i32; 6i32; 7i32; 8i32; 9i32; 10i32; 11i32; 12i32 ]
+    |> listm::map (\ (i : i32) => float_of (field f i))
+    |> listm::fold keep_float []
+    |> listm::rev
+
+:= row_of (line : string) : option oracle_row =
+    := f : array string = sm'::split "," line |> array
+    := values = floats_of f
+    := count : i32 = listm::length values
+    ?= pada_of_star (int_of (field f 0i32)) (int_of (field f 1i32)) ?|
+    | Some groom =>
+        ?= pada_of_star (int_of (field f 2i32)) (int_of (field f 3i32)) ?|
+        | Some bride => ? count = 9i32 ?> Some (oracle_row { groom = groom; bride = bride; expected = values }) |: None
+        | None => None
+    | None => None
+
+:= ours (p : partners) : list f64 =
+    [
+        varna_by Classical p
+        vashya_by Classical p
+        gana_points p
+        tara_by Classical p
+        yoni_points Classical p
+        maitri_points p
+        bhakoot_by Classical p
+        nadi_points p
+        school_total Classical p
+    ]
+
+:~ ^ mismatches (a : list f64) (b : list f64) : list i32 =
+    ?= a ?|
+    | x :: xs =>
+        ?= b ?|
+        | y :: ys => (? abs (x - y) > 0.000000001 ?> 1i32 |: 0i32) :: mismatches xs ys
+        | [] => []
+    | [] => []
+
+:~ ^ add_counts (a : list i32) (b : list i32) : list i32 =
+    ?= a ?|
+    | x :: xs =>
+        ?= b ?|
+        | y :: ys => (x + y) :: add_counts xs ys
+        | [] => []
+    | [] => []
+
+:= tally (acc : list i32) ((oracle_row r) : oracle_row) : list i32 =
+    add_counts acc (mismatches (ours (partners_of r::bride r::groom)) r::expected)
+
+:= names () : list string = [ "varna"; "vashya"; "gana"; "tara"; "yoni"; "maitri"; "bhakoot"; "nadi"; "total" ]
+
+:~ ^ report (ns : list string) (cs : list i32) (acc : string) : string =
+    ?= ns ?|
+    | n :: rest =>
+        ?= cs ?|
+        | c :: more => report rest more (acc ++# " " ++# n ++# "=" ++#? c)
+        | [] => acc
+    | [] => acc
+
+:= main () : i32 =
+    := text = file_system::read_all_text (env::get_environment_variable "ORACLE")
+    := lines : array string = sm'::split "\n" text |> array
+    := rows : array oracle_row = lines |> am'::choose row_of
+    := zeros = names () |> listm::map (\ (_ : string) => 0i32)
+    := counts = rows |> arraym::fold tally zeros
+    := n : i32 = am'::length rows
+    console::write_line (report (names ()) counts ("KOOTA-ORACLE rows=" ++#? n ++# " mismatches:"))
+    0i32

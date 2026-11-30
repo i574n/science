@@ -1,0 +1,21 @@
+///- --package .
+:# w43_residue static =
+    :< testing
+
+:< w43
+
+:~ typed_code (y : i32) : string =
+    ?= encode (year y) ?|
+    | Some c => code_text c
+    | None => ""
+
+:~ raw_code (y : i32) : string = ? y + 57400i32 <= 0i32 ?> "" |: base43_text (y + 57400i32) ""
+
+///> rust
+:# typed_and_raw_codes_agree =
+    (typed_code 1943i32, typed_code 2026i32) |> _assert_eq (raw_code 1943i32, raw_code 2026i32)
+
+:= main () : i32 =
+    := year_f = env::get_environment_variable "W43_YEAR" |> convert::parse_f64 |> optionm'::default_value 1943.0
+    := y : i32 = conv year_f
+    ? typed_code y = raw_code y ?> 0i32 |: 1i32

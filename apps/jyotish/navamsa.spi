@@ -1,0 +1,28 @@
+///- --package .
+:# navamsa static =
+    :< testing
+
+:< sm'_operators
+:< global_school
+:< longitude_layers
+
+:= swiss_body (b : body) (c : chart_positions) : sidereal_at lahiri_swe = sidereal_of_degrees SwissLahiri (longitude_of b c)
+
+:= navamsa_karaka_harmony (bride : chart_positions) (groom : chart_positions) : option f64 =
+    navamsa ()
+    |> optionm::map (\ (d9 : varga_factor) =>
+        varga_harmony d9 (swiss_body BodyVenus bride) (swiss_body BodyVenus groom)
+        + varga_harmony d9 (swiss_body BodyVenus bride) (swiss_body BodyMars groom)
+        + varga_harmony d9 (swiss_body BodyMars bride) (swiss_body BodyVenus groom))
+
+:= karaka_chart (venus : f64) (mars : f64) : option chart_positions =
+    chart_of [ BodySun, 0.0; BodyMoon, 0.0; BodyMars, mars; BodyMercury, 0.0; BodyJupiter, 0.0; BodyVenus, venus; BodySaturn, 0.0; BodyRahu, 0.0; BodyKetu, 0.0 ]
+
+///> rust
+:# the_navamsa_karaka_harmony_reads_three_ninth_harmonics =
+    := near = dyn (\ (x : f64) (y : f64) => (x - y) * (x - y) < 0.000000001)
+    ?= karaka_chart 10.0 50.0, karaka_chart 50.0 90.0, karaka_chart 10.0 30.0 ?|
+    | Some bride, Some aligned, Some opposed =>
+        (navamsa_karaka_harmony bride aligned |> optionm::map (\ (v : f64) => near v 3.0), navamsa_karaka_harmony bride bride |> optionm::map (\ (v : f64) => near v (1.0 + 2.0 * cos (9.0 * 40.0 * 3.141592653589793 / 180.0))), navamsa_karaka_harmony bride opposed |> optionm::map (\ (v : f64) => near v (1.0 + cos (9.0 * 20.0 * 3.141592653589793 / 180.0) + cos (9.0 * 40.0 * 3.141592653589793 / 180.0))))
+        |> _assert_eq (Some true, Some true, Some true)
+    | _ => failwith "the karaka charts exist"

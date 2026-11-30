@@ -1,0 +1,93 @@
+///- --package .
+:# date_only static =
+    :< testing
+
+:< sm'_operators
+:< astro
+:< jyotish
+
+:| day_reading =
+    | Certain : i32
+    | Spans : list i32
+
+:| prior =
+    | Uniform
+
+:== guess = { prior : prior; weights : list (i32 * f64) }
+
+:== sweep = { start : f64; stop : f64; width : f64; count : i32 }
+
+:= certain_value (r : day_reading) : option i32 =
+    ?= r ?|
+    | Certain v => Some v
+    | Spans _ => None
+
+:= sidereal_moon (jd : f64) : f64 = sidereal_value (sidereal_of (lahiri_provisional jd) (moon_tropical jd))
+
+:= day_sweep (date : civil_date) (width : f64) (count : i32) : sweep =
+    := a = sidereal_moon (julian_day date 0.0)
+    := b0 = sidereal_moon (julian_day date 1440.0)
+    := b = ? b0 < a ?> b0 + 360.0 |: b0
+    { start = a; stop = b; width = width; count = count }
+
+:= index_at (s : sweep) (x : f64) : i32 = conv (math::floor (x / s::width))
+
+:~ ^ indices (s : sweep) (i : i32) (last : i32) (acc : list i32) : list i32 =
+    ? i > last ?> listm::rev acc |: indices s (i + 1i32) last ((i % s::count) + 1i32 :: acc)
+
+:= reading_of (s : sweep) : day_reading =
+    := first = index_at s s::start
+    := last = index_at s s::stop
+    ? first = last ?> Certain ((first % s::count) + 1i32) |: Spans (indices s first last [])
+
+:~ ^ overlap_weights (s : sweep) (i : i32) (last : i32) (acc : list (i32 * f64)) : list (i32 * f64) =
+    ? i > last
+    ?> listm::rev acc
+    |:
+        := lo = conv i * s::width
+        := hi = lo + s::width
+        := a = ? s::start > lo ?> s::start |: lo
+        := b = ? s::stop < hi ?> s::stop |: hi
+        overlap_weights s (i + 1i32) last (((i % s::count) + 1i32, (b - a) / (s::stop - s::start)) :: acc)
+
+:= guess_of (p : prior) (s : sweep) : guess =
+    { prior = p; weights = overlap_weights s (index_at s s::start) (index_at s s::stop) [] }
+
+:= rashi_day (date : civil_date) : sweep = day_sweep date 30.0 12i32
+
+:= nakshatra_day (date : civil_date) : sweep = day_sweep date (360.0 / 27.0) 27i32
+
+:= month_days (m : i32) : i32 = ? m = 2i32 ?> 28i32 |? m = 4i32 || m = 6i32 || m = 9i32 || m = 11i32 ?> 30i32 |: 31i32
+
+:~ ^ certain_days (pick : civil_date -> sweep) (m : i32) (d : i32) (acc : i32) : i32 =
+    ? m > 12i32
+    ?> acc
+    |? d > month_days m
+    ?> certain_days pick (m + 1i32) 1i32 acc
+    |:
+        := hit =
+            ?= reading_of (pick (civil_date { year = 2026i32; month = m; day = d })) ?|
+            | Certain _ => 1i32
+            | Spans _ => 0i32
+        certain_days pick m (d + 1i32) (acc + hit)
+
+:= weight_total (g : guess) : f64 = g::weights |> listm::fold (\ (t : f64) ((_, w) : i32 * f64) => t + w) 0.0
+
+///> rust
+:# in_2026_the_moon_sign_is_certain_on_about_half_the_days_and_the_nakshatra_almost_never =
+    := rashi = certain_days rashi_day 1i32 1i32 0i32
+    := naks = certain_days nakshatra_day 1i32 1i32 0i32
+    (rashi >= 160i32 && rashi <= 240i32, naks <= 36i32) |> _assert_eq (!+, !+)
+
+///> rust
+:# a_spans_day_gives_weights_that_sum_to_one_under_the_uniform_prior =
+    := g = guess_of Uniform (nakshatra_day (civil_date { year = 2026i32; month = 7i32; day = 15i32 }))
+    (weight_total g > 0.999999 && weight_total g < 1.000001, listm::length g::weights >= 1i32) |> _assert_eq (!+, !+)
+
+///> rust
+:# only_a_certain_reading_yields_an_exact_value =
+    (certain_value (Certain 4i32), certain_value (Spans [ 4i32; 5i32 ])) |> _assert_eq (Some 4i32, None)
+
+///> rust
+:# a_guess_is_not_a_day_reading fails "(day_reading : *)" =
+    certain_value (guess_of Uniform (rashi_day (civil_date { year = 2026i32; month = 1i32; day = 1i32 }))) |> ignore

@@ -1,0 +1,214 @@
+///- --package .
+:# dragon static =
+    :< testing
+
+:< math
+:< vec3
+:< measure
+
+:! sphere = ()
+
+:! wgs84 = ()
+
+:! longitude datum = f64
+
+:! latitude datum = f64
+
+:! position datum = longitude datum * latitude datum
+
+:= longitude_degrees \* datum. ((longitude x) : longitude datum) : f64 = x
+
+:= latitude_degrees \* datum. ((latitude x) : latitude datum) : f64 = x
+
+:= lon_of \* datum. ((position (lon, _)) : position datum) : f64 = longitude_degrees lon
+
+:= lat_of \* datum. ((position (_, lat)) : position datum) : f64 = latitude_degrees lat
+
+:= position_of \* datum. (lon : f64) (lat : f64) : option (position datum) =
+    ? lat >= -90f64 && lat <= 90f64 ?> Some (position (longitude (wrapped_degrees lon), latitude lat)) |: None
+
+:= point_on \* datum. (lon : f64) (lat : f64) : position datum =
+    ?= position_of lon lat ?|
+    | Some p => p
+    | None => failwith "latitude outside -90..90"
+
+:= antipode \* datum. (p : position datum) : position datum =
+    position (longitude (wrapped_degrees (lon_of p + 180f64)), latitude (0f64 - lat_of p))
+
+:= rotated_east \* datum. (p : position datum) ((angle d) : angle degrees) : position datum =
+    position (longitude (wrapped_degrees (lon_of p + d)), latitude (lat_of p))
+
+:= direction (v : vec) : option vec = normalized_above 0.000000000000001f64 v
+
+:! unit_vector datum = vec
+
+:! pole datum = vec
+
+:= unit_vector_of \* datum. ((unit_vector v) : unit_vector datum) : vec = v
+
+:= pole_vector \* datum. ((pole v) : pole datum) : vec = v
+
+:= to_unit_vector (p : position sphere) : unit_vector sphere =
+    := l = lon_of p * pi / 180f64
+    := f = lat_of p * pi / 180f64
+    unit_vector (vec (cos f * cos l) (cos f * sin l) (sin f))
+
+:= position_of_vector (v : vec) : position sphere =
+    := lon = atan2 v::y v::x * 180f64 / pi
+    := lat = atan2 v::z (hypot v::x v::y) * 180f64 / pi
+    position (longitude (wrapped_degrees lon), latitude lat)
+
+:= vector_at (p : position sphere) : vec = unit_vector_of (to_unit_vector p)
+
+:= central_angle (a : position sphere) (b : position sphere) : angle radians =
+    angle (angle_between (vector_at a) (vector_at b))
+
+:= sphere_distance ((length r) : length metres) (a : position sphere) (b : position sphere) : length metres =
+    length (r * radians_value (central_angle a b))
+
+:= mean_earth_radius () : length metres = length 6371008.8f64
+
+:= degrees_apart (a : position sphere) (b : position sphere) : f64 = degrees_value (to_degrees (central_angle a b))
+
+:= pole_through (a : position sphere) (b : position sphere) : option (pole sphere) =
+    direction (vector_at a >< vector_at b) |> optionm::map pole
+
+:= in_plane_of (v : vec) (n : vec) : vec = v ^-^ ((v <.> n) *^ n)
+
+:= projected (p : position sphere) (n : pole sphere) : option (position sphere) =
+    direction (in_plane_of (vector_at p) (pole_vector n)) |> optionm::map position_of_vector
+
+:= intersections (a : pole sphere) (b : pole sphere) : option (position sphere * position sphere) =
+    direction (pole_vector a >< pole_vector b)
+    |> optionm::map (\ v => (position_of_vector v, position_of_vector (negate_vec v)))
+
+:= perpendicular_pole (n : pole sphere) (p : position sphere) : option (pole sphere) =
+    direction (vector_at p >< pole_vector n) |> optionm::map pole
+
+:= wgs84_flattening () : f64 = 1f64 / 298.257223563f64
+
+:= assumed_spherical (p : position wgs84) : position sphere = position (longitude (lon_of p), latitude (lat_of p))
+
+:= assumed_wgs84 (p : position sphere) : position wgs84 = position (longitude (lon_of p), latitude (lat_of p))
+
+:= geocentric (p : position wgs84) : position sphere =
+    := f = wgs84_flattening ()
+    := e2 = f * (2f64 - f)
+    := phi = lat_of p * pi / 180f64
+    := centric = atan2 ((1f64 - e2) * sin phi) (cos phi) * 180f64 / pi
+    position (longitude (lon_of p), latitude centric)
+
+:= sirius () : position sphere = point_on -54.84617668588975f64 -16.52124470186522f64
+
+:= at_817 () : position sphere = point_on -47.51290175050977f64 -14.50587683730899f64
+
+:= crater1 () : position sphere = point_on -52.98824441182628f64 -16.81455884089764f64
+
+:= zurich () : position sphere = point_on 8.5110564969524f64 47.39079837415064f64
+
+:= hiroshima () : position sphere = point_on 132.4870981080507f64 34.41309477051948f64
+
+:= greenland () : position sphere = point_on -47.51294244047206f64 60.98172083641167f64
+
+:= pole_817 () : pole sphere =
+    ?= pole_through (sirius ()) (at_817 ()) ?|
+    | Some n => n
+    | None => failwith "sirius and 817 span a great circle"
+
+:= tolerance () : option f64 = Some 0.000000001f64
+
+///> rust
+:# central_angles_match_the_python_source =
+    degrees_apart (sirius ()) (at_817 ()) |> _assert_approx_eq (tolerance ()) 7.347128406411247f64
+    degrees_apart (sirius ()) (crater1 ()) |> _assert_approx_eq (tolerance ()) 1.803865899373835f64
+    degrees_apart (sirius ()) (zurich ()) |> _assert_approx_eq (tolerance ()) 85.31055931429582f64
+    degrees_apart (sirius ()) (hiroshima ()) |> _assert_approx_eq (tolerance ()) 160.93852810474462f64
+    degrees_apart (sirius ()) (greenland ()) |> _assert_approx_eq (tolerance ()) 77.7261084405076f64
+
+///> rust
+:# a_nanodegree_apart_is_not_rounded_to_zero =
+    := a : position sphere = point_on 0f64 0f64
+    := b : position sphere = point_on 0.000000001f64 0f64
+    degrees_value (to_degrees (central_angle a b)) |> _assert_approx_eq (Some 0.000000000000001f64) 0.000000001f64
+
+///> rust
+:# the_pole_through_sirius_and_817_matches_the_python_source =
+    := v = pole_vector (pole_817 ())
+    v::x |> _assert_approx_eq (tolerance ()) -0.05223139508708664f64
+    v::y |> _assert_approx_eq (tolerance ()) -0.3728711097073997f64
+    v::z |> _assert_approx_eq (tolerance ()) 0.9264119045612642f64
+
+///> rust
+:# antipode_projection_rotation_and_perpendicular_match_the_python_source =
+    := a = antipode (sirius ())
+    lon_of a |> _assert_approx_eq (tolerance ()) 125.15382331411024f64
+    lat_of a |> _assert_approx_eq (tolerance ()) 16.52124470186522f64
+    ?= projected (zurich ()) (pole_817 ()) ?|
+    | Some p =>
+        lon_of p |> _assert_approx_eq (tolerance ()) 25.02706667745437f64
+        lat_of p |> _assert_approx_eq (tolerance ()) 12.48163450389327f64
+    | None => failwith "zurich is not the pole of the circle"
+    := r = rotated_east (zurich ()) (in_degrees 30f64)
+    lon_of r |> _assert_approx_eq (tolerance ()) 38.51105649695239f64
+    lat_of r |> _assert_approx_eq (tolerance ()) 47.390798374150656f64
+    ?= perpendicular_pole (pole_817 ()) (sirius ()) ?|
+    | Some n =>
+        := v = pole_vector n
+        v::x |> _assert_approx_eq (tolerance ()) -0.8322050534968932f64
+        v::y |> _assert_approx_eq (tolerance ()) -0.4965284925020333f64
+        v::z |> _assert_approx_eq (tolerance ()) -0.24676751218078039f64
+    | None => failwith "sirius lies on the circle"
+
+///> rust
+:# two_circles_through_sirius_meet_at_sirius_and_its_antipode =
+    ?= pole_through (sirius ()) (crater1 ()) ?|
+    | Some other =>
+        ?= intersections (pole_817 ()) other ?|
+        | Some (p, q) =>
+            lon_of p |> _assert_approx_eq (tolerance ()) 125.15382331411024f64
+            lat_of p |> _assert_approx_eq (tolerance ()) 16.521244701865232f64
+            lon_of q |> _assert_approx_eq (tolerance ()) -54.846176685889745f64
+            lat_of q |> _assert_approx_eq (tolerance ()) -16.521244701865232f64
+        | None => failwith "distinct circles meet"
+    | None => failwith "sirius and crater1 span a great circle"
+
+///> rust
+:# coincident_points_have_no_pole =
+    pole_through (sirius ()) (sirius ()) |> optionm::map (\ _ => ()) |> _assert_eq None
+
+///> rust
+:# a_latitude_beyond_the_pole_is_rejected =
+    (position_of 0f64 91f64 : option (position sphere)) |> optionm::map (\ _ => ()) |> _assert_eq None
+
+///> rust
+:# longitudes_wrap_into_the_half_open_range =
+    (wrapped_degrees 190f64, wrapped_degrees -180f64, wrapped_degrees 540f64) |> _assert_eq (-170f64, 180f64, 180f64)
+
+///> rust
+:# geocentric_latitude_follows_the_wgs84_ellipsoid =
+    := p : position wgs84 = point_on 10f64 45f64
+    lat_of (geocentric p) |> _assert_approx_eq (tolerance ()) 44.80757678401804f64
+    lat_of (assumed_spherical p) |> _assert_approx_eq (tolerance ()) 45f64
+
+///> rust
+:# sirius_to_817_on_the_mean_sphere_is_817_km =
+    sphere_distance (mean_earth_radius ()) (sirius ()) (at_817 ())
+    |> metres_value
+    |> _assert_approx_eq (Some 0.001f64) 816964.5326369675f64
+
+///> rust
+:# a_wgs84_position_is_not_a_sphere_position fails "Unification" =
+    := p : position wgs84 = point_on 10f64 45f64
+    central_angle p (sirius ()) |> ignore
+
+///> rust
+:# degrees_are_not_radians fails "Unification" =
+    rotated_east (sirius ()) (in_radians 1f64) |> ignore
+
+///> rust
+:# a_pole_is_not_a_point fails "Unification" =
+    projected (sirius ()) (sirius ()) |> ignore
+
+///> rust
+:# metres_need_a_length_not_an_angle fails "Unification" =
+    sphere_distance (in_degrees 1f64) (sirius ()) (at_817 ()) |> ignore

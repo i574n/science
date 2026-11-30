@@ -1,0 +1,61 @@
+///- --package .
+:# soft_moon_bench static =
+    :< testing
+
+:< sm'_operators
+:< spk_daf
+:< spk_file
+:< global_school
+:< moon_span
+:< koota
+
+:= list_of (xs : array string) : list string = xs |> arraym::fold (\ (acc : list string) (x : string) => x :: acc) [] |> listm::rev
+
+:= add_weight (acc : list (i32 * f64)) (pada : i32) (w : f64) : list (i32 * f64) =
+    ? acc |> listm::fold (\ (found : bool) ((p, _) : i32 * f64) => found || p = pada) false
+    ?> acc |> listm::map (\ ((p, x) : i32 * f64) => ? p = pada ?> (p, x + w) |: (p, x))
+    |: (pada, w) :: acc
+
+:= weights_text (ws : list (i32 * f64)) : string =
+    ws |> listm::rev |> listm::map (\ ((p, w) : i32 * f64) => sm'::show p ++# ":" ++# sm'::format_fixed 6i32 w) |> listm::fold (\ (acc : string) (x : string) => ? acc = "" ?> x |: acc ++# "," ++# x) ""
+
+:= window_weights (d : daf_bytes) (c : civil_date) (zone : option zone_offset) : string =
+    := w = window_of c zone
+    := first = window_first w
+    := span = window_last w - first
+    ?= span_over d first (window_last w) ?|
+    | Some s => segments s |> listm::fold (\ (acc : list (i32 * f64)) (g : moon_segment) => add_weight acc (segment_pada g) ((segment_until g - segment_from g) / span)) [] |> weights_text
+    | None => "none"
+
+:= window_segments (d : daf_bytes) (c : civil_date) : string =
+    := w = window_of c None
+    := first = window_first w
+    ?= span_over d first (window_last w) ?|
+    | Some s =>
+        sm'::format_fixed 6i32 first ++# "|" ++# (segments s |> listm::map (\ (g : moon_segment) => sm'::show (segment_pada g) ++# "@" ++# sm'::format_fixed 4i32 ((segment_from g - first) * 24.0) ++# "-" ++# sm'::format_fixed 4i32 ((segment_until g - first) * 24.0)) |> listm::fold (\ (acc : string) (x : string) => ? acc = "" ?> x |: acc ++# "," ++# x) "")
+    | None => "none"
+
+:= person_line (d : daf_bytes) (line : string) : string =
+    := cols = sm'::split "\t" line |> array |> list_of
+    := field = \ (k : i32) => cols |> listm::fold (\ ((i, found) : i32 * string) (x : string) => i + 1i32, (? i = k ?> x |: found)) (0i32, "") |> (\ ((_, x) : i32 * string) => x)
+    := q = field 0i32
+    := date = field 1i32
+    := y : i32 = sm'::substring 0i32 4i32 date |> convert::try_convert |> optionm'::default_value 2000i32
+    := m : i32 = sm'::substring 5i32 2i32 date |> convert::try_convert |> optionm'::default_value 1i32
+    := dd : i32 = sm'::substring 8i32 2i32 date |> convert::try_convert |> optionm'::default_value 1i32
+    ?= civil_date_of (julian_midnight y m dd) ?|
+    | Some c =>
+        := zone = field 2i32 |> convert::parse_f64 |> optionm::bind zone_offset_of
+        q ++# "\t" ++# date ++# "\t" ++# window_weights d c None ++# "\t" ++# (zone |> optionm::map (\ (z : zone_offset) => window_weights d c (Some z)) |> optionm'::default_value "nozone") ++# "\t" ++# window_segments d c
+    | None => q ++# "\t" ++# date ++# "\tbaddate\tbaddate\tbaddate"
+
+:= main () : i32 =
+    ?= env::try_get_environment_variable "SPIRAL_DE440S" |> optionm::bind ephemeris_at ?|
+    | Some d =>
+        := lines = sm'::split "\n" (file_system::read_all_text (env::get_environment_variable "SOFT_INPUT")) |> array |> list_of |> listm'::filter (\ (l : string) => sm'::length (sm'::trim l) > 0i32)
+        := run = dyn (\ (l : string) => console::write_line (person_line d (sm'::trim l)))
+        lines |> listm::iter run
+        0i32
+    | None =>
+        console::write_line "soft_moon_bench needs SPIRAL_DE440S"
+        1i32

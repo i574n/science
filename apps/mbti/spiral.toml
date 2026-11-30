@@ -1,0 +1,15 @@
+packageDir = '../../deps/spiral/lib'
+packages = ['|core-', 'spiral-']
+modules = '''
+mbti_core
+mbti_group
+mbti_relations
+mbti_schools
+mbti_beebe
+mbti_quadras
+mbti_blocks
+mbti_paths
+mbti_divergence
+mbti_threads
+mbti_votes
+'''

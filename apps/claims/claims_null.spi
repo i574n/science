@@ -1,0 +1,230 @@
+///- --package .
+:# claims_null static =
+    :< testing
+
+:< sm'_operators
+
+:! !! content_pin = string * string
+
+:~ ^ hex_from (text : string) (i : i32) : bool =
+    ? i >= (sm'::length text : i32)
+    ?> !+
+    |: (sm'::index_of (sm'::substring i 1i32 text) "0123456789abcdef" : i32) >= 0i32 && hex_from text (i + 1i32)
+
+:= pin_of (name : string) (sha256 : string) : option content_pin =
+    ? (sm'::length sha256 : i32) = 64i32 && hex_from sha256 0i32 ?> Some (content_pin (name, sha256)) |: None
+
+:= pin_name ((content_pin (name, _)) : content_pin) : string = name
+
+:= pin_short ((content_pin (_, sha)) : content_pin) : string = sm'::substring 0i32 16i32 sha
+
+:! !! positive_control = content_pin * i32 * f64
+
+:= control_of
+    (result : content_pin) (observed : i32) (null_mean : f64) (shifts_at_or_above : i32)
+    : option positive_control
+    =
+    ? shifts_at_or_above = 0i32 && conv observed > null_mean
+    ?> Some (positive_control (result, observed, null_mean))
+    |: None
+
+:= control_text ((positive_control (result, observed, null_mean)) : positive_control) : string =
+    "the positive control "
+    ++# pin_name result
+    ++# " shows "
+    ++# sm'::show observed
+    ++# " against a null mean of "
+    ++# sm'::format_fixed 1i32 null_mean
+
+:== shifted_null = { shifts : i32; at_or_above : i32 }
+
+:= empirical_p (n : shifted_null) : f64 = conv (1i32 + n::at_or_above) / conv (1i32 + n::shifts)
+
+:== scan = { corpus : string; result : content_pin; observed : i32; shifted : shifted_null }
+
+:== absence = { control : positive_control; scans : list scan; alpha : f64 }
+
+:~ ^ insert_sorted (x : f64) (xs : list f64) : list f64 =
+    ?= xs ?|
+    | [] => [ x ]
+    | h :: t => ? x <= h ?> x :: xs |: h :: insert_sorted x t
+
+:~ ^ holm_from (alpha : f64) (m : i32) (i : i32) (sorted : list f64) : i32 =
+    ?= sorted ?|
+    | [] => i
+    | p :: rest => ? p <= alpha / conv (m - i) ?> holm_from alpha m (i + 1i32) rest |: i
+
+:= holm_rejections (alpha : f64) (ps : list f64) : i32 =
+    := sorted = ps |> listm::fold (\ (acc : list f64) (p : f64) => insert_sorted p acc) []
+    holm_from alpha (listm::length ps) 0i32 sorted
+
+:= absence_rejections (a : absence) : i32 =
+    a::scans |> listm::map (\ (s : scan) => empirical_p s::shifted) |> holm_rejections a::alpha
+
+:= smallest_p (a : absence) : f64 =
+    a::scans |> listm::fold (\ (m : f64) (s : scan) => ? empirical_p s::shifted < m ?> empirical_p s::shifted |: m) 1f64
+
+:= absence_text (a : absence) : string =
+    := m : i32 = listm::length a::scans
+    := observed = a::scans |> listm::fold (\ (n : i32) (s : scan) => n + s::observed) 0i32
+    "not detected: "
+    ++# sm'::show observed
+    ++# " hits over "
+    ++# sm'::show m
+    ++# " scans, smallest shifted-offset p = "
+    ++# sm'::format_fixed 2i32 (smallest_p a)
+    ++# ", Holm rejects "
+    ++# sm'::show (absence_rejections a)
+    ++# " of "
+    ++# sm'::show m
+    ++# "; "
+    ++# control_text a::control
+
+:== reading_scan = { reading : string; units : i32; observed : i32; bar : i32; shifted : shifted_null }
+
+:| reading_outcome =
+    | Measured : reading_scan
+    | NotApplicable : string * string
+
+:== effect = { source : content_pin; hits : i32; uses : i32 }
+
+:| power_rule =
+    | DetectionPossible
+    | PowerAtLeast : effect * f64
+
+:== readings = { control : positive_control; outcomes : list reading_outcome; alpha : f64; rule : power_rule }
+
+:= effect_rate (e : effect) : f64 = conv e::hits / conv e::uses
+
+:~ ^ binomial_below (n : i32) (k : i32) (p : f64) (i : i32) (coeff : f64) (acc : f64) : f64 =
+    ? i >= k
+    ?> acc
+    |:
+        := term = coeff * p ** conv i * (1f64 - p) ** conv (n - i)
+        binomial_below n k p (i + 1i32) (coeff * conv (n - i) / conv (i + 1i32)) (acc + term)
+
+:= at_least (n : i32) (k : i32) (p : f64) : f64 = 1f64 - binomial_below n k p 0i32 1f64 0f64
+
+:= power_against (e : effect) (s : reading_scan) : f64 = at_least s::units (s::bar + 1i32) (effect_rate e)
+
+:= underpowered (r : readings) (s : reading_scan) : bool =
+    ?= r::rule ?|
+    | DetectionPossible => s::bar >= s::units
+    | PowerAtLeast (e, floor) => s::bar >= s::units || power_against e s < floor
+
+:= measured_ps (r : readings) : list f64 =
+    r::outcomes
+    |> listm::fold
+        (\ (acc : list f64) (o : reading_outcome) =>
+            ?= o ?|
+            | Measured s => ? underpowered r s ?> acc |: empirical_p s::shifted :: acc
+            | NotApplicable _ => acc
+        )
+        []
+
+:= readings_rejections (r : readings) : i32 = holm_rejections r::alpha (measured_ps r)
+
+:= detected (r : readings) (s : reading_scan) : bool =
+    := k = readings_rejections r
+    := sorted = measured_ps r |> listm::fold (\ (acc : list f64) (p : f64) => insert_sorted p acc) []
+    ?= listm'::try_item_ (k - 1i32) sorted ?|
+    | Some cut => k > 0i32 && empirical_p s::shifted <= cut
+    | None => !-
+
+:= power_text (r : readings) (s : reading_scan) : string =
+    ?= r::rule ?|
+    | DetectionPossible => ""
+    | PowerAtLeast (e, _) => ", power " ++# sm'::format_fixed 2i32 (power_against e s)
+
+:= outcome_text (r : readings) (o : reading_outcome) : string =
+    ?= o ?|
+    | NotApplicable (name, why) => name ++# ": not applicable, " ++# why
+    | Measured s =>
+        := counts =
+            " ("
+            ++# sm'::show s::observed
+            ++# " of "
+            ++# sm'::show s::units
+            ++# ", shift max "
+            ++# sm'::show s::bar
+            ++# ", p = "
+            ++# sm'::format_fixed 2i32 (empirical_p s::shifted)
+            ++# power_text r s
+            ++# ")"
+        ? underpowered r s ?> s::reading ++# ": underpowered" ++# counts
+        |? detected r s ?> s::reading ++# ": detected" ++# counts
+        |: s::reading ++# ": not detected" ++# counts
+
+:= readings_text (r : readings) : string =
+    := m : i32 = measured_ps r |> listm::length
+    (r::outcomes |> listm::map (outcome_text r) |> sm'::concat_list "; ")
+    ++# "; Holm rejects "
+    ++# sm'::show (readings_rejections r)
+    ++# " of "
+    ++# sm'::show m
+    ++# "; "
+    ++# control_text r::control
+
+:= ec_sha () : string = "ee8df7f4af26eb5fc99760a37b2ea0fa99971f7aa2215301f847d324189ae7f9"
+
+///> rust
+:# a_pin_is_sixty_four_lowercase_hex_digits =
+    (
+        pin_of "ec-v1" (ec_sha ()) |> optionm::map pin_short,
+        pin_of "short" "ee8df7" |> optionm::map pin_short,
+        pin_of "upper" ("E" ++# sm'::substring 1i32 63i32 (ec_sha ())) |> optionm::map pin_short
+    )
+    |> _assert_eq (Some "ee8df7f4af26eb5f", None, None)
+
+///> rust
+:# a_control_that_does_not_beat_its_null_is_not_a_control =
+    ?= pin_of "ec-v1" (ec_sha ()) ?|
+    | Some pin =>
+        (
+            control_of pin 294i32 1.7 0i32 |> optionm::map control_text,
+            control_of pin 2i32 1.7 3i32 |> optionm::map control_text,
+            control_of pin 0i32 0.0 0i32 |> optionm::map control_text
+        )
+        |> _assert_eq (Some "the positive control ec-v1 shows 294 against a null mean of 1.7", None, None)
+    | None => failwith "the EC result pin is hex"
+
+///> rust
+:# a_reading_is_underpowered_only_when_its_bar_reaches_its_units_and_detected_only_after_holm =
+    ?= pin_of "ec-v1" (ec_sha ()) ?|
+    | Some pin =>
+        ?= control_of pin 294i32 1.7 0i32 ?|
+        | Some control =>
+            := scan = \ (name : string) (units : i32) (observed : i32) (bar : i32) (above : i32) =>
+                := shifted = { shifts = 200i32; at_or_above = above }
+                Measured { reading = name; units = units; observed = observed; bar = bar; shifted = shifted }
+            := r =
+                {
+                    control = control
+                    alpha = 0.05
+                    rule = DetectionPossible
+                    outcomes =
+                        [
+                            scan "a" 40i32 30i32 8i32 0i32
+                            scan "b" 2i32 0i32 2i32 200i32
+                            NotApplicable ("c", "never")
+                        ]
+                }
+            r::outcomes |> listm::map (outcome_text r)
+            |> _assert_eq
+                [
+                    "a: detected (30 of 40, shift max 8, p = 0.00)"
+                    "b: underpowered (0 of 2, shift max 2, p = 1.00)"
+                    "c: not applicable, never"
+                ]
+        | None => failwith "294 against 1.7 is a control"
+    | None => failwith "the EC result pin is hex"
+
+///> rust
+:# holm_steps_down_over_sorted_p_values =
+    (
+        holm_rejections 0.05 [ 0.01; 0.04; 0.03 ],
+        holm_rejections 0.05 [ 0.01; 0.02; 0.04 ],
+        holm_rejections 0.05 [ 1.0; 1.0 ],
+        empirical_p { shifts = 20i32; at_or_above = 20i32 }
+    )
+    |> _assert_eq (1i32, 3i32, 0i32, 1.0)

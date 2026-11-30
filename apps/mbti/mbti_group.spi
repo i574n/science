@@ -1,0 +1,103 @@
+///- --package .
+:# mbti_group static =
+    :< testing
+
+:< sm'_operators
+:< mbti_core
+
+:! !! dichotomy = i32
+
+:= letter_bits ((mbti_type t) : mbti_type) : i32 =
+    := e = attitude_rank t::energy
+    := s = process_rank t::perceiving
+    := f = process_rank t::judging - 2i32
+    := p =
+        ?= t::lifestyle ?|
+        | Judging => 0i32
+        | Perceiving => 1i32
+    e * 8i32 + s * 4i32 + f * 2i32 + p
+
+:~ ^ bit_of (x : i32) (k : i32) : i32 = ? k <= 0i32 ?> x - (x / 2i32) * 2i32 |: bit_of (x / 2i32) (k - 1i32)
+
+:= masked_parity (mask : i32) (x : i32) : i32 =
+    := count = bit_of mask 0i32 * bit_of x 0i32 + bit_of mask 1i32 * bit_of x 1i32
+    := more = bit_of mask 2i32 * bit_of x 2i32 + bit_of mask 3i32 * bit_of x 3i32
+    bit_of (count + more) 0i32
+
+:= xor_of (a : i32) (b : i32) : i32 =
+    := low = bit_of (bit_of a 0i32 + bit_of b 0i32) 0i32 + 2i32 * bit_of (bit_of a 1i32 + bit_of b 1i32) 0i32
+    := high = 4i32 * bit_of (bit_of a 2i32 + bit_of b 2i32) 0i32 + 8i32 * bit_of (bit_of a 3i32 + bit_of b 3i32) 0i32
+    low + high
+
+:= dichotomy_of (mask : i32) : option dichotomy = ? mask >= 1i32 && mask <= 15i32 ?> Some (dichotomy mask) |: None
+
+:= mask_of ((dichotomy m) : dichotomy) : i32 = m
+
+:= side_of (d : dichotomy) (t : mbti_type) : i32 = masked_parity (mask_of d) (letter_bits t)
+
+:= combine (a : dichotomy) (b : dichotomy) : option dichotomy = dichotomy_of (xor_of (mask_of a) (mask_of b))
+
+:~ ^ range_from (first : i32) (last : i32) : list i32 = ? first > last ?> [] |: first :: range_from (first + 1i32) last
+
+:= keep_dichotomy (acc : list dichotomy) (o : option dichotomy) : list dichotomy =
+    ?= o ?|
+    | Some d => d :: acc
+    | None => acc
+
+:= all_dichotomies () : list dichotomy =
+    range_from 1i32 15i32 |> listm::map dichotomy_of |> listm::fold keep_dichotomy []
+
+:= count_where (holds : mbti_type -> bool) : i32 =
+    all_types () |> listm::fold (\ (n : i32) (t : mbti_type) => ? holds t ?> n + 1i32 |: n) 0i32
+
+:= signature (d : dichotomy) : i32 =
+    all_types () |> listm::fold (\ (acc : i32) (t : mbti_type) => acc * 2i32 + side_of d t) 0i32
+
+:= class_ok (a : dichotomy) (b : dichotomy) (c : dichotomy) (x : i32) (y : i32) : bool =
+    := keep = \ (acc : list mbti_type) (t : mbti_type) => ? side_of a t = x && side_of b t = y ?> t :: acc |: acc
+    := members = all_types () |> listm::fold keep []
+    := size : i32 = listm::length members
+    := third = members |> listm::map (side_of c)
+    := constant = third |> listm::fold (\ (ok : bool) (v : i32) => ok && v = bit_of (x + y) 0i32) !+
+    size = 4i32 && constant
+
+:= small_groups_hold (a : dichotomy) (b : dichotomy) : bool =
+    ?= combine a b ?|
+    | Some c =>
+        := low = class_ok a b c 0i32 0i32 && class_ok a b c 0i32 1i32
+        low && class_ok a b c 1i32 0i32 && class_ok a b c 1i32 1i32
+    | None => !+
+
+///> rust
+:# every_one_of_the_fifteen_dichotomies_splits_the_sixteen_types_eight_and_eight =
+    := upper = \ (d : dichotomy) => count_where (\ (t : mbti_type) => side_of d t = 1i32)
+    := halves = all_dichotomies () |> listm::map upper
+    := count : i32 = listm::length halves
+    (count, halves |> listm::fold (\ (ok : bool) (h : i32) => ok && h = 8i32) !+) |> _assert_eq (15i32, !+)
+
+///> rust
+:# the_fifteen_dichotomies_are_fifteen_different_partitions =
+    := signatures = all_dichotomies () |> listm::map signature
+    := clashes =
+        signatures
+        |> listm::fold (\ (n : i32) (s : i32) =>
+            n + (signatures |> listm::fold (\ (m : i32) (r : i32) => ? r = s ?> m + 1i32 |: m) 0i32)) 0i32
+    clashes |> _assert_eq 15i32
+
+///> rust
+:# any_two_dichotomies_cut_four_small_groups_on_which_their_product_is_constant =
+    := ds = all_dichotomies ()
+    := every_pair =
+        ds
+        |> listm::fold (\ (ok : bool) (a : dichotomy) =>
+            ds |> listm::fold (\ (inner : bool) (b : dichotomy) =>
+                inner && (? mask_of a = mask_of b ?> !+ |: small_groups_hold a b)) ok) !+
+    every_pair |> _assert_eq !+
+
+///> rust
+:# the_zero_mask_is_not_a_dichotomy =
+    (dichotomy_of 0i32 |> optionm::map mask_of, dichotomy_of 16i32 |> optionm::map mask_of) |> _assert_eq (None, None)
+
+///> rust
+:# a_bare_mask_is_not_a_dichotomy fails "(dichotomy : *)" =
+    side_of 3i32 |> ignore

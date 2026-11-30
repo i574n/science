@@ -1,0 +1,1079 @@
+///- --package .
+:# physics static =
+    :< testing
+
+:< numeric
+:< chart
+:< vec3
+:< dimension
+
+:= velocity_after
+    (v0 : dimension 1 0 -1 0) (f : dimension 1 1 -2 0) (m : dimension 0 1 0 0) (t : dimension 0 0 1 0)
+    : dimension 1 0 -1 0
+    =
+    := acceleration : dimension 1 0 -2 0 = divided f m
+    plus v0 (times acceleration t)
+
+:= lorentz_force
+    (q : dimension 0 0 1 1) (e : dvec 1 1 -3 -1) (b : dvec 0 1 -2 -1) (v : dvec 1 0 -1 0)
+    : dvec 1 1 -2 0
+    =
+    := magnetic : dvec 1 1 -3 -1 = cross v b
+    vec_times q (vec_plus e magnetic)
+
+///> rust
+///> zig
+:# newtons_law_checks_its_dimensions_and_computes_the_velocity =
+    velocity_after (metres_per_second 0.6f64) (newtons -0.04f64) (kilograms 0.1f64) (seconds 1f64)
+    |> value_of
+    |> _assert_approx_eq None 0.2f64
+
+///> rust
+:# the_lorentz_force_on_a_moving_charge_is_a_force =
+    := e : dvec 1 1 -3 -1 = of_vec (vec 0.0 0.0 0.0)
+    := b : dvec 0 1 -2 -1 = of_vec (vec 0.0 0.0 2.0)
+    := v : dvec 1 0 -1 0 = of_vec (vec 3.0 0.0 0.0)
+    := f = lorentz_force (coulombs 0.5) e b v |> vec_of
+    (f::x, f::y, f::z) |> _assert_eq (0.0, -3.0, 0.0)
+
+:== velocity_cf =
+    dimension 0 1 0 0 -> dimension 1 0 -1 0 -> list (dimension 1 1 -2 0) -> (dimension 0 0 1 0 -> dimension 1 0 -1 0)
+
+:= velocity_cf : velocity_cf =
+    \ m v0 fs =>
+        := f_net = summed fs
+        \ t => velocity_after v0 f_net m t
+
+:= air_track_car (t : f64) : f64 =
+    velocity_cf (kilograms 0.1) (metres_per_second 0.6) [ newtons 0.04; newtons -0.08 ] (seconds t) |> value_of
+
+///> zig
+:# velocity_cf =
+    air_track_car 0f64
+    |> _assert_eq 0.6
+
+    air_track_car 1f64
+    |> _assert_approx_eq None 0.2
+
+///> zig
+:# velocity_cf_2 =
+    := x = am'::init_series 0f64 4 0.1
+    := y = x |> am'::map_base air_track_car
+    ("car on an air track", "time (s)", "", ;[ "velocity of car (m/s)", x, y ]) |> show_chart
+
+///> rust
+:# a_mass_is_not_a_force fails "Unification" =
+    velocity_cf (kilograms 0.1) (metres_per_second 0.6) [ kilograms 0.04 ] |> ignore
+
+:== velocity_ft =
+    dimension 0 1 0 0 -> dimension 1 0 -1 0 -> list (dimension 0 0 1 0 -> dimension 1 1 -2 0)
+    -> (dimension 0 0 1 0 -> dimension 1 0 -1 0)
+
+:= velocity_ft (dt : dimension 0 0 1 0) : velocity_ft =
+    \ m v0 fs =>
+        := acceleration (t : f64) : f64 =
+            := f_net = fs |> listm::map (\ f => f (seconds t)) |> summed
+            := a : dimension 1 0 -2 0 = divided f_net m
+            value_of a
+        := v = anti_derivative (value_of dt) (value_of v0) acceleration
+        \ t => metres_per_second (v (value_of t))
+
+:== position_ft =
+    dimension 0 1 0 0 -> dimension 1 0 0 0 -> dimension 1 0 -1 0 -> list (dimension 0 0 1 0 -> dimension 1 1 -2 0)
+    -> (dimension 0 0 1 0 -> dimension 1 0 0 0)
+
+:= position_ft (dt : dimension 0 0 1 0) : position_ft =
+    \ m x0 v0 fs =>
+        := v = velocity_ft dt m v0 fs
+        := x = anti_derivative (value_of dt) (value_of x0) (\ t => value_of (v (seconds t)))
+        \ t => metres (x (value_of t))
+
+///> rust
+:# a_constant_force_integrates_to_the_closed_form_within_one_step =
+    := push (_ : dimension 0 0 1 0) : dimension 1 1 -2 0 = newtons 2.0
+    := v = velocity_ft (seconds 0.01) (kilograms 1.0) (metres_per_second 0.0) [ push ] (seconds 1.0)
+    := x = position_ft (seconds 0.01) (kilograms 1.0) (metres 0.0) (metres_per_second 0.0) [ push ] (seconds 1.0)
+    value_of v |> _assert_approx_eq (Some 0.021) 2.0
+    value_of x |> _assert_approx_eq (Some 0.021) 1.0
+
+///> rust
+:# a_force_is_not_a_velocity_in_the_force_list fails "Unification" =
+    := wrong (_ : dimension 0 0 1 0) : dimension 1 0 -1 0 = metres_per_second 2.0
+    velocity_ft (seconds 0.01) (kilograms 1.0) (metres_per_second 0.0) [ wrong ] (seconds 1.0) |> ignore
+
+:= pedal_coast (time : dimension 0 0 1 0) : dimension 1 1 -2 0 =
+    := t = value_of time
+    := t_cycle = 20
+    := n_complete : i32 = t / t_cycle |> conv
+    := remainder = t - conv n_complete * t_cycle
+    newtons (? remainder > 0 && remainder < 10 ?> 10 |: 0)
+
+:= pedal_position (t : f64) : f64 =
+    position_ft (seconds 0.1) (kilograms 20.0) (metres 0.0) (metres_per_second 0.0) [ pedal_coast ] (seconds t)
+    |> value_of
+
+///> zig
+:# position_ft_2 =
+    := x = am'::init_series -5f64 45 0.1
+    := y = x |> am'::map_base (\ t => pedal_coast (seconds t) |> value_of)
+    ("child pedaling then coasting", "time (s)", "", ;[ "force on bike (N)", x, y ]) |> show_chart
+
+///> zig
+:# position_ft_3 =
+    := x = am'::init_series -5 45 1
+    := y = x |> am'::map_base pedal_position
+    ("child pedaling then coasting", "time (s)", "", ;[ "position of bike (m)", x, y ]) |> show_chart
+
+:== velocity_force = dimension 1 0 -1 0 -> dimension 1 1 -2 0
+
+:= newton_second_v (m : dimension 0 1 0 0) (fs : list velocity_force) (v0 : dimension 1 0 -1 0) : dimension 1 0 -2 0 =
+    divided (fs |> listm::map (\ f => f v0) |> summed) m
+
+:= update_velocity (dt : dimension 0 0 1 0) m fs (v0 : dimension 1 0 -1 0) : dimension 1 0 -1 0 =
+    := dv : dimension 1 0 -1 0 = times (newton_second_v m fs v0) dt
+    plus v0 dv
+
+:= velocity_fv (dt : dimension 0 0 1 0) m v0 fs (t : dimension 0 0 1 0) : dimension 1 0 -1 0 =
+    stream::iterate (update_velocity dt m fs) v0
+    |> stream::try_item (value_of t / value_of dt |> math::round |> abs)
+    |> optionm'::default_value (metres_per_second 0.0)
+
+:= f_air drag rho area (velocity : dimension 1 0 -1 0) : dimension 1 1 -2 0 =
+    := v = value_of velocity
+    newtons (-drag * rho * area * abs v * v / 2)
+
+:= bike_velocity (t : f64) : f64 =
+    := forces : list velocity_force = [ \ _ => newtons 100.0; f_air 2 1.225 0.6 ]
+    velocity_fv (seconds 1.0) (kilograms 70.0) (metres_per_second 0.0) forces (seconds t) |> value_of
+
+///> zig
+:# velocity_fv =
+    := x = am'::init_series 0 60 0.5
+    := y = x |> am'::map_base bike_velocity
+    ("bike velocity", "time (s)", "", ;[ "velocity of bike (m/s)", x, y ]) |> show_chart
+
+:== time_velocity = dimension 0 0 1 0 * dimension 1 0 -1 0
+
+:= newton_second_tv (m : dimension 0 1 0 0) (fs : list (time_velocity -> dimension 1 1 -2 0)) ((t, v0) : time_velocity)
+    : f64 * dimension 1 0 -2 0
+    =
+    := f_net = fs |> listm::map (\ f => f (t, v0)) |> summed
+    := acc : dimension 1 0 -2 0 = divided f_net m
+    1.0, acc
+
+:= update_tv (dt : dimension 0 0 1 0) m fs ((t, v0) : time_velocity) : time_velocity =
+    := dtdt, dvdt = newton_second_tv m fs (t, v0)
+    := dv : dimension 1 0 -1 0 = times dvdt dt
+    plus t (scaled dtdt dt), plus v0 dv
+
+:= velocity_ftv (dt : dimension 0 0 1 0) m (tv0 : time_velocity) fs (t : dimension 0 0 1 0) : dimension 1 0 -1 0 =
+    stream::iterate (~~ update_tv dt m fs) tv0
+    |> stream::try_item (value_of t / value_of dt |> math::round |> abs)
+    |> optionm::map snd
+    |> optionm'::default_value (metres_per_second 0.0)
+
+:= pedal_coast_air_velocity () =
+    := forces : list (time_velocity -> dimension 1 1 -2 0) =
+        [ \ (t, _) => pedal_coast t; \ (_, v) => f_air 2 1.225 0.5 v ]
+    velocity_ftv (seconds 0.1) (kilograms 20.0) (dyn (seconds 0.0, metres_per_second 0.0)) forces
+
+///> zig
+:# velocity_ftv =
+    := x = am'::init_series 0 100 0.1
+    := y = x |> am'::map_base (\ t => pedal_coast_air_velocity () (seconds t) |> value_of)
+    ("pedaling and coasting with air", "time (s)", "", ;[ "velocity of bike (m/s)", x, y ]) |> show_chart
+
+:! state_1d = dimension 0 0 1 0 * dimension 1 0 0 0 * dimension 1 0 -1 0
+:! rrr = f64 * dimension 1 0 -1 0 * dimension 1 0 -2 0
+
+:== force_1d = state_1d -> dimension 1 1 -2 0
+
+:= newton_second_1d (m : dimension 0 1 0 0) (fs : list force_1d) (state_1d (t, x0, v0)) : rrr =
+    := f_net = fs |> listm::map (\ f => f (state_1d (t, x0, v0))) |> summed
+    := acc : dimension 1 0 -2 0 = divided f_net m
+    rrr (1.0, v0, acc)
+
+:= euler_1d (dt : dimension 0 0 1 0) (deriv : state_1d -> rrr) (state_1d (t0, x0, v0) &= t) : state_1d =
+    := (rrr (_, _, dvdt)) = deriv t
+    := dx : dimension 1 0 0 0 = times v0 dt
+    := dv : dimension 1 0 -1 0 = times dvdt dt
+    state_1d (plus t0 dt, plus x0 dx, plus v0 dv)
+
+:= update_txv dt m fs =
+    newton_second_1d m fs |> euler_1d dt
+
+:= states_txv dt m txv0 fs =
+    seq::iterate_ (update_txv dt m fs) txv0
+
+:= velocity_1d sts (t : dimension 0 0 1 0) : dimension 1 0 -1 0 =
+    := (state_1d (t0, _, _)) = sts 0
+    := (state_1d (t1, _, _)) = sts 1
+    := dt = value_of t1 - value_of t0
+    := num_steps = value_of t / dt |> math::round |> abs
+    := (state_1d (_, _, v0)) = sts num_steps
+    v0
+
+:= velocity_ftxv dt m txv0 fs =
+    states_txv dt m txv0 fs |> velocity_1d
+
+:= position_1d sts (t : dimension 0 0 1 0) : dimension 1 0 0 0 =
+    := (state_1d (t0, _, _)) = sts 0
+    := (state_1d (t1, _, _)) = sts 1
+    := dt = value_of t1 - value_of t0
+    := num_steps = value_of t / dt |> math::round |> abs
+    := (state_1d (_, x0, _)) = sts num_steps
+    x0
+
+:= position_ftxv dt m txv0 fs =
+    states_txv dt m txv0 fs |> position_1d
+
+:= spring_force (k : dimension 0 1 -2 0) (state_1d (_, x0, _)) : dimension 1 1 -2 0 = times (scaled -1.0 k) x0
+
+:= damped_ho_forces () : list force_1d =
+    [
+        spring_force (of_value 0.8)
+        \ (state_1d (_, _, v0)) => f_air 2 1.225 (pi * math::square 0.02) v0
+        \ _ => newtons (-0.0027 * 9.80665)
+    ]
+
+:= pingpong_start () : state_1d = state_1d (seconds 0.0, metres 0.1, metres_per_second 0.0)
+
+:= pingpong_position (t : f64) : f64 =
+    position_ftxv (seconds 0.001) (kilograms 0.0027) (pingpong_start ()) (damped_ho_forces ()) (seconds t) |> value_of
+
+///> zig
+:# velocity_ftxv_2 =
+    := x = am'::init_series 0 3 0.01
+    := y = x |> am'::map_base pingpong_position
+    ("ping pong ball on a slinky", "time (s)", "", ;[ "position (m)", x, y ]) |> show_chart
+
+:= pingpong_velocity (t : f64) : f64 =
+    velocity_ftxv (seconds 0.001) (kilograms 0.0027) (pingpong_start ()) (damped_ho_forces ()) (seconds t) |> value_of
+
+///> zig
+:# velocity_ftxv_3 =
+    := x = am'::init_series 0 3 0.01
+    := y = x |> am'::map_base pingpong_velocity
+    ("ping pong ball on a slinky", "time (s)", "", ;[ "velocity (m/s)", x, y ]) |> show_chart
+
+:= euler_cromer_1d (dt : dimension 0 0 1 0) (deriv : state_1d -> rrr) (state_1d (t0, x0, v0) &= t) : state_1d =
+    := (rrr (_, _, dvdt)) = deriv t
+    := dv : dimension 1 0 -1 0 = times dvdt dt
+    := v1 = plus v0 dv
+    := dx : dimension 1 0 0 0 = times v1 dt
+    state_1d (plus t0 dt, plus x0 dx, v1)
+
+:= update_txv_ec dt m fs =
+    euler_cromer_1d dt (newton_second_1d m fs)
+
+:+ (+++) rrr = \ (rrr (dtdt0, dxdt0, dvdt0)) (rrr (dtdt1, dxdt1, dvdt1)) =>
+    rrr (dtdt0 + dtdt1, plus dxdt0 dxdt1, plus dvdt0 dvdt1)
+
+:+ scale rrr = \ w (rrr (dtdt0, dxdt0, dvdt0)) =>
+    rrr (w * dtdt0, scaled w dxdt0, scaled w dvdt0)
+
+:+ shift state_1d = \ dt ds (state_1d (t, x, v)) =>
+    := rate : f64 * dimension 1 0 -1 0 * dimension 1 0 -2 0 =
+        ~>
+            ?= ds ?|
+            | rrr x => x
+    := dtdt, dxdt, dvdt = rate
+    := step = seconds dt
+    := dx : dimension 1 0 0 0 = times dxdt step
+    := dv : dimension 1 0 -1 0 = times dvdt step
+    state_1d (plus t (seconds (dtdt * dt)), plus x dx, plus v dv)
+
+:= anti_spring (state_1d (_, x, _)) : dimension 1 1 -2 0 =
+    := k : dimension 0 1 -2 0 = of_value 1.0
+    times k x
+
+:= exponential_growth () : state_1d -> rrr = newton_second_1d (kilograms 1.0) [ anti_spring ]
+
+:= unit_start () : state_1d = state_1d (seconds 0.0, metres 1.0, metres_per_second 1.0)
+
+:= state_values ((state_1d (t, x, v)) : state_1d) : f64 * f64 * f64 = value_of t, value_of x, value_of v
+
+///> rust
+///> zig
+:# shift =
+    solver (euler 0.01) (exponential_growth ()) (unit_start ()) 800i32
+    |> state_values
+    |> _assert_eq (7.999999999999874, 2864.8311229272326, 2864.8311229272326)
+
+///> rust
+///> zig
+:# shift_euler_cromer =
+    solver (euler_cromer_1d (seconds 0.1)) (exponential_growth ()) (unit_start ()) 80i32
+    |> state_values
+    |> _assert_eq (7.999999999999988, 3043.379244966009, 2895.0121485099035)
+
+///> rust
+///> zig
+:# shift_runge_kutta =
+    solver (runge_kutta_4 1) (exponential_growth ()) (unit_start ()) 8i32
+    |> state_values
+    |> _assert_eq (8.0, 2894.789038540849, 2894.789038540849)
+
+///> rust
+:# a_position_is_not_a_velocity_in_the_state fails "Unification" =
+    state_1d (seconds 0.0, metres 1.0, metres 1.0) |> ignore
+
+///> zig
+:# vec =
+    vec 1 2 3 ::z
+    |> _assert_eq 3
+
+///> zig
+:# consts =
+    vec 1 2 3 ^+^ vec 4 5 6
+    |> _assert_eq (vec 5 7 9)
+
+///> zig
+:# sum_vec =
+    [ vec 1 2 3; vec 4 5 6 ]
+    |> sum_vec
+    |> _assert_eq (vec 5 7 9)
+
+///> zig
+:# sum_vec_2 =
+    5 *^ vec 1 2 3
+    |> _assert_eq (vec 5 10 15)
+
+///> zig
+:# sum_vec_3 =
+    3 *^ i_hat () ^+^ 4 *^ k_hat ()
+    |> _assert_eq (vec 3 0 4)
+
+///> zig
+:# sum_vec_4 =
+    vec 1 2 3 ^* 5
+    |> _assert_eq (vec 5 10 15)
+
+///> zig
+:# sum_vec_5 =
+    vec 1 2 3 ^/ 5
+    |> _assert_eq (vec 0.2 0.4 0.6)
+
+///> zig
+:# negate_vec =
+    vec 1 2 3
+    |> negate_vec
+    |> _assert_eq (vec -1 -2 -3)
+
+///> zig
+:# negate_vec_2 =
+    vec 1 2 3 ^-^ vec 4 5 6
+    |> _assert_eq (vec -3 -3 -3)
+
+///> zig
+:# negate_vec_3 =
+    (vec 1 2 3 <.> vec 4 5 6)
+    |> _assert_eq 32
+
+///> zig
+:# negate_vec_4 =
+    (vec 1 2 3 >< vec 4 5 6)
+    |> _assert_eq (vec -3 6 -3)
+
+///> zig
+:# magnitude =
+    vec 1 2 3
+    |> magnitude
+    |> _assert_approx_eq None 3.7416573867739413
+
+:= v1 t =
+    2 *^ (t ** 2 *^ i_hat () ^+^ 3 *^ (t ** 3 *^ j_hat () ^+^ t ** 4 *^ k_hat ()))
+
+///> zig
+:# v1 =
+    v1 1
+    |> _assert_eq (vec 2 6 6)
+
+:== vec_derivative = (f64 -> vec) -> f64 -> vec
+
+:= vec_derivative dt : vec_derivative =
+    \ v t =>
+        (v (t + dt / 2) ^-^ v (t - dt / 2)) ^/ dt
+
+///> zig
+:# vec_derivative =
+    vec_derivative 0.01 v1 3 ::x
+    |> _assert_approx_eq None (derivative 0.01 (v1 >> \ v => v::x) 3)
+
+:== mass_d = dimension 0 1 0 0
+:== charge_d = dimension 0 0 1 1
+:== time_d = dimension 0 0 1 0
+:== position_v = dvec 1 0 0 0
+:== velocity_v = dvec 1 0 -1 0
+:== acceleration_v = dvec 1 0 -2 0
+:== force_v = dvec 1 1 -2 0
+
+:! particle_state =
+    {
+        mass : mass_d
+        charge : charge_d
+        time : time_d
+        pos_vec : position_v
+        velocity : velocity_v
+    }
+
+:= default_particle_state () : particle_state =
+    particle_state {
+        mass = kilograms 1.0
+        charge = coulombs 0.0
+        time = seconds 0.0
+        pos_vec = of_vec (zero_vec ())
+        velocity = of_vec (zero_vec ())
+    }
+
+:== one_body_force = particle_state -> force_v
+
+:! d_particle_state =
+    {
+        dmdt : dimension 0 1 -1 0
+        dqdt : dimension 0 0 0 1
+        dtdt : f64
+        drdt : velocity_v
+        dvdt : acceleration_v
+    }
+
+:= zero_force (_ : particle_state) : force_v = of_vec (zero_vec ())
+
+:= net_force (fs : list one_body_force) (st : particle_state) : force_v = fs |> listm::map (\ f => f st) |> vec_summed
+
+:= rate_with (st : particle_state) (dvdt : acceleration_v) : d_particle_state =
+    d_particle_state {
+        dmdt = of_value 0.0
+        dqdt = of_value 0.0
+        dtdt = 1.0
+        drdt = st::velocity
+        dvdt = dvdt
+    }
+
+:= newton_second_ps (fs : list one_body_force) (st : particle_state) : d_particle_state =
+    rate_with st (vec_divided (net_force fs st) st::mass)
+
+:= earth_surface_gravity (st : particle_state) : force_v =
+    := g = 9.80665
+    of_vec (-(value_of st::mass) * g *^ k_hat ())
+
+:= air_resistance drag rho area (st : particle_state) : force_v =
+    := v = vec_of st::velocity
+    of_vec (-0.5 * drag * rho * area * magnitude v *^ v)
+
+:= cromer_moved (dt : f64) (v' : velocity_v) (particle_state st) : particle_state =
+    := step = seconds dt
+    := dr : position_v = vec_times step v'
+    particle_state { st ?| time = plus st::time step; pos_vec = vec_plus st::pos_vec dr; velocity = v' }
+
+:= euler_cromer_ps (dt : f64) (deriv : particle_state -> d_particle_state) (particle_state st) : particle_state =
+    := dst : d_particle_state = deriv (particle_state st)
+    := dv : velocity_v = vec_times (seconds dt) dst::dvdt
+    cromer_moved dt (vec_plus st::velocity dv) (particle_state st)
+
+:+ (+++) d_particle_state = \ (a : d_particle_state) b =>
+    d_particle_state {
+        dmdt = plus a::dmdt b::dmdt
+        dqdt = plus a::dqdt b::dqdt
+        dtdt = a::dtdt + b::dtdt
+        drdt = vec_plus a::drdt b::drdt
+        dvdt = vec_plus a::dvdt b::dvdt
+    }
+
+:+ scale d_particle_state = \ w (dps : d_particle_state) =>
+    d_particle_state {
+        dmdt = scaled w dps::dmdt
+        dqdt = scaled w dps::dqdt
+        dtdt = w * dps::dtdt
+        drdt = vec_scaled w dps::drdt
+        dvdt = vec_scaled w dps::dvdt
+    }
+
+:= shifted (dt : f64) (dps : d_particle_state) (particle_state st) : particle_state =
+    := step = seconds dt
+    := dr : position_v = vec_times step dps::drdt
+    := dv : velocity_v = vec_times step dps::dvdt
+    particle_state { st ?|
+        time = plus st::time (seconds (dps::dtdt * dt))
+        pos_vec = vec_plus st::pos_vec dr
+        velocity = vec_plus st::velocity dv
+    }
+
+:+ shift particle_state = \ dt dps (particle_state st) =>
+    := (d_particle_state dps) =
+        ~>
+            ?= dps ?|
+            | d_particle_state _ => dps
+    shifted dt (d_particle_state dps) (particle_state st)
+
+:= states_ps (method : numerical_method particle_state d_particle_state) : _ -> _ -> i32 -> particle_state =
+    newton_second_ps >> method >> seq::iterate_
+
+:= z_ge0 sts =
+    sts
+    |> seq::take_while_ \ (particle_state st) _ => (vec_of st::pos_vec)::z >= 0
+
+:= trajectory sts =
+    sts |> listm::map \ (particle_state st) => (vec_of st::pos_vec)::y, (vec_of st::pos_vec)::z
+
+:= update_ps (method : numerical_method particle_state d_particle_state) =
+    newton_second_ps >> method
+
+:= step_count (states : i32 -> particle_state) t =
+    := dt = value_of (states 1)::time - value_of (states 0)::time
+    t / dt |> math::round |> abs
+
+:= position_ps (method : numerical_method particle_state d_particle_state) fs st t : position_v =
+    := st1 = solver' method (newton_second_ps fs) st (step_count (states_ps method fs st) t)
+    st1::pos_vec
+
+:= sun_gravity (st : particle_state) : force_v =
+    := big_g = 0.0000000000667408
+    := sun_mass = 1988480000000000000000000000000
+    := r = vec_of st::pos_vec
+    of_vec (-big_g * sun_mass * value_of st::mass *^ r ^/ magnitude r ** 3)
+
+:= wind_force (v_wind : velocity_v) drag rho area (st : particle_state) : force_v =
+    := v_rel = vec_of st::velocity ^-^ vec_of v_wind
+    of_vec (-0.5 * drag * rho * area * magnitude v_rel *^ v_rel)
+
+:= rock_state () =
+    := (particle_state default_particle_state') = default_particle_state ()
+    particle_state { default_particle_state' ?|
+        mass = kilograms 2.0
+        velocity = of_vec (vec 3 0 4)
+    }
+
+:= halley_update dt =
+    update_ps (euler_cromer_ps dt) [ sun_gravity ]
+
+:= halley_initial () =
+    := (particle_state default_particle_state') = default_particle_state ()
+    particle_state { default_particle_state' ?|
+        mass = kilograms 220000000000000
+        pos_vec = of_vec (87660000000 *^ i_hat ())
+        velocity = of_vec (54569 *^ j_hat ())
+    }
+
+:= baseball_forces () =
+    := area = pi * (0.074 / 2) ** 2
+    [
+        earth_surface_gravity
+        air_resistance 0.3 1.225 area
+    ]
+
+:= baseball_initial v0 theta_deg =
+    := theta_rad = theta_deg * pi / 180
+    particle_state {
+        mass = kilograms 0.145
+        charge = coulombs 0.0
+        time = seconds 0.0
+        pos_vec = of_vec (zero_vec ())
+        velocity = of_vec (vec 0 (v0 * cos theta_rad) (v0 * sin theta_rad))
+    }
+
+:= baseball_trajectory dt v0 theta_deg =
+    states_ps (euler_cromer_ps dt) (baseball_forces ()) (baseball_initial v0 theta_deg)
+    >> Some
+    |> z_ge0
+    |> trajectory
+
+:= baseball_range dt v0 theta_deg =
+    baseball_trajectory dt v0 theta_deg
+    |> listm::fold (\ _ (y, _) => y) 0
+
+///> zig
+:# states_ps_3 =
+    := x = am'::init_series 10 80 1
+    := y = x |> am'::map_base (baseball_range 0.01 45)
+    ("range for a baseball hit at 45 m/s",
+    "angle above horizontal (degrees)",
+    "",
+    ;[ "horizontal range (m)", x, y ]) |> show_chart
+
+:= better_range (theta_deg : f64) (best : f64 * f64) : f64 * f64 =
+    := best_range, _ = best
+    := range = baseball_range 0.01 45 theta_deg
+    ? range > best_range ?> range, theta_deg |: best
+
+:= best_angle (bounds : f64 * f64) : f64 * f64 =
+    := min, max = bounds
+    :~ ^ 루프 (theta_deg : f64) (best : f64 * f64) : f64 * f64 =
+        ? theta_deg > max ?> best |: 루프 (theta_deg + 1) (better_range theta_deg best)
+    루프 min (0f64, min)
+
+///> zig
+:# states_ps_4 =
+    best_angle (30f64, 60f64)
+    |> _assert_eq (116.77499158246208, 41)
+
+:= relativity_ps fs (st : particle_state) =
+    := f_net = vec_of (net_force fs st)
+    := u = vec_of st::velocity ^/ 299792458
+    rate_with st (of_vec (sqrt (1 - (u <.> u)) *^ (f_net ^-^ (f_net <.> u) *^ u) ^/ value_of st::mass))
+
+:= curve_arrays (xs, ys) = (xs |> listm'::box |> listm'::to_array'), (ys |> listm'::box |> listm'::to_array')
+
+:= seconds_per_year () = 365.25 * 24 * 60 * 60
+
+:= year_points states =
+    := year = seconds_per_year ()
+    states >> Some
+    |> seq::take_while_ \ (particle_state st) (_ : i32) => value_of st::time <= year
+    |> listm::map \ (particle_state st) => value_of st::time / year, (vec_of st::velocity)::x / 299792458
+    |> listm'::unzip
+
+:= constant_force_start () =
+    := (particle_state st) = default_particle_state ()
+    particle_state { st ?| mass = kilograms 1.0 }
+
+:= year_curve method deriv = solver_ method deriv (constant_force_start ()) |> year_points |> curve_arrays
+
+:= constant_force_chart newton_x newton_y relativity_y =
+    "response to a constant force",
+    "time (years)",
+    "velocity (multiples of c)",
+    ;[
+        "newtonian", newton_x, newton_y
+        "relativistic", newton_x, relativity_y
+    ]
+
+:= constant_force_chart_of method forces =
+    := newton_x, newton_y = year_curve method (newton_second_ps forces)
+    := _, relativity_y = year_curve method (relativity_ps forces)
+    constant_force_chart newton_x newton_y relativity_y
+
+///> zig
+:# relativity_ps =
+    := ~method = runge_kutta_4 100000
+    constant_force_chart_of method [ \ _ => of_vec (10 *^ i_hat ()) ] |> show_chart
+
+:= uniform_lorentz_force (v_e : dvec 1 1 -3 -1) (v_b : dvec 0 1 -2 -1) (st : particle_state) : force_v =
+    lorentz_force st::charge v_e v_b st::velocity
+
+:= proton_start () =
+    := (particle_state st) = default_particle_state ()
+    particle_state { st ?|
+        mass = kilograms 0.000000000000000000000000001672621898
+        charge = coulombs 0.0000000000000000001602176621
+        velocity = of_vec (0.8 *^ (299792458f64 *^ j_hat ()))
+    }
+
+:= orbit_points (steps : i32) states =
+    states >> Some
+    |> seq::take_while_ \ (particle_state st) i => i < steps
+    |> listm::map \ (particle_state st) => (vec_of st::pos_vec)::x, (vec_of st::pos_vec)::y
+    |> listm'::unzip
+    |> curve_arrays
+
+:= proton_curve method deriv (steps : i32) = solver_ method deriv (proton_start ()) |> orbit_points steps
+
+:= proton_chart newton_x newton_y relativity_x relativity_y =
+    "proton in a 1-t magnetic field",
+    "x (m)",
+    "y (m)",
+    ;[
+        "newtonian", newton_x, newton_y
+        "relativistic", relativity_x, relativity_y
+    ]
+
+:= proton_chart_of method forces =
+    := newton_x, newton_y = proton_curve method (newton_second_ps forces) 100i32
+    := relativity_x, relativity_y = proton_curve method (relativity_ps forces) 165i32
+    proton_chart newton_x newton_y relativity_x relativity_y
+
+///> zig
+:# relativity_ps_2 =
+    := ~method = runge_kutta_4 0.000000001
+    proton_chart_of method [ uniform_lorentz_force (of_vec (zero_vec ())) (of_vec (k_hat ())) ] |> show_chart
+
+:== force_vector = force_v
+:== two_body_force = particle_state -> particle_state -> force_vector
+
+:| force =
+    | ExternalForce : i32 * one_body_force
+    | InternalForce : i32 * i32 * two_body_force
+
+:! multi_particle_state_l = list particle_state
+
+:! d_multi_particle_state_l = list d_particle_state
+
+:= internal_force_on n sts n0 n1 f_two_body =
+    ? n = n0
+    ?> f_two_body (sts |> listm'::item n1)
+    |? n = n1
+    ?> f_two_body (sts |> listm'::item n0)
+    |: zero_force
+
+:= force_on n sts force =
+    ?= force ?|
+    | ExternalForce (n0, f_one_body) =>
+        ? n = n0
+        ?> f_one_body
+        |: zero_force
+    | InternalForce (n0, n1, f_two_body) => internal_force_on n sts n0 n1 f_two_body
+
+:= forces_on n (multi_particle_state_l sts) fs =
+    fs |> listm::map (force_on n sts)
+
+:= newton_second_mps fs (multi_particle_state_l sts) : d_multi_particle_state_l =
+    := deriv (n, st) =
+        newton_second_ps (forces_on n (multi_particle_state_l sts) fs) st
+    sts |> listm'::indexed |> listm::map deriv |> d_multi_particle_state_l
+
+:= update_mps_l (method : numerical_method multi_particle_state_l d_multi_particle_state_l) =
+    newton_second_mps >> method
+
+:+ (+++) d_multi_particle_state_l = \ (d_multi_particle_state_l dsts1) (d_multi_particle_state_l dsts2) =>
+    d_multi_particle_state_l (listm'::zip_with_ (+++) dsts1 dsts2)
+
+:+ shift multi_particle_state_l = \ dt dsts (multi_particle_state_l sts) =>
+    := (d_multi_particle_state_l dsts) =
+        ~>
+            ?= dsts ?|
+            | d_multi_particle_state_l _ => dsts
+    listm'::zip_with_ (shift dt) dsts sts |> multi_particle_state_l
+
+:= central_force f (particle_state st1) (particle_state st2) : force_v =
+    := r1 = vec_of st1::pos_vec
+    := r2 = vec_of st2::pos_vec
+    := r21 = r2 ^-^ r1
+    := r21mag = magnitude r21
+    of_vec (f r21mag *^ r21 ^/ r21mag)
+
+:= billiard_force k re =
+    := f r =
+        ? r >= re
+        ?> 0
+        |: -k * (r - re)
+    central_force f
+
+:+ scale d_multi_particle_state_l = \ w (d_multi_particle_state_l dsts) =>
+    d_multi_particle_state_l (dsts |> listm::map (scale w))
+
+:= cromer_position (dt : f64) ((particle_state st0), (particle_state st1)) : particle_state =
+    := dr : position_v = vec_times (seconds dt) st1::velocity
+    particle_state { st1 ?| pos_vec = vec_plus st0::pos_vec dr }
+
+:== mps_method_l = numerical_method multi_particle_state_l d_multi_particle_state_l
+
+:= euler_cromer_mps_l dt : mps_method_l =
+    \ deriv mpst0 =>
+        := (multi_particle_state_l sts0) = mpst0
+        := (multi_particle_state_l sts1) = euler dt deriv mpst0
+        sts1 |> listm'::zip_ sts0 |> listm::map (cromer_position dt) |> multi_particle_state_l
+
+:= states_mps_l (method : numerical_method multi_particle_state_l d_multi_particle_state_l) =
+    newton_second_mps >> method >> seq::iterate_
+
+:= kinetic_energy (particle_state st) : f64 =
+    := m = value_of st::mass
+    := v = magnitude (vec_of st::velocity)
+    0.5 * m * v ** 2
+
+:= system_ke_l (multi_particle_state_l sts) =
+    sts |> listm::map kinetic_energy |> listm'::sum
+
+:= linear_spring_pe k re (particle_state st1) (particle_state st2) =
+    := r1 = vec_of st1::pos_vec
+    := r2 = vec_of st2::pos_vec
+    := r21 = r2 ^-^ r1
+    := r21mag = magnitude r21
+    k * (r21mag - re) ** 2 / 2
+
+:= earth_surface_gravity_pe (particle_state st) =
+    := g = 9.80665
+    := m = value_of st::mass
+    := z = (vec_of st::pos_vec)::z
+    m * g * z
+
+:= spring_pair_pe st0 st1 = linear_spring_pe 100 0.5 (default_particle_state ()) st0 + linear_spring_pe 100 0.5 st0 st1
+
+:= two_springs_pe (multi_particle_state_l sts) =
+    := st0 = sts |> listm'::item 0i32
+    := st1 = sts |> listm'::item 1i32
+    spring_pair_pe st0 st1 + earth_surface_gravity_pe st0 + earth_surface_gravity_pe st1
+
+:= two_springs_me mpst =
+    system_ke_l mpst + two_springs_pe mpst
+
+:= ball_radius () = 0.03
+
+:= billiard_forces_l k =
+    [ InternalForce (0, 1, billiard_force k (2 * ball_radius ())) ]
+
+:= billiard_update n_method k dt =
+    update_mps_l (n_method dt) (billiard_forces_l k)
+
+:= billiard_ball (at : vec) (velocity : vec) : particle_state =
+    := (particle_state st) = default_particle_state ()
+    particle_state { st ?| mass = kilograms 0.160; pos_vec = of_vec at; velocity = of_vec velocity }
+
+:= billiard_balls () : list particle_state =
+    [ billiard_ball (zero_vec ()) (0.2 *^ i_hat ()); billiard_ball (i_hat () ^+^ 0.02 *^ j_hat ()) (zero_vec ()) ]
+
+:= billiard_initial_l () = multi_particle_state_l (billiard_balls ())
+
+:= billiard_states_l ~n_method k dt =
+    states_mps_l (n_method dt) (billiard_forces_l k) (billiard_initial_l ())
+
+:= billiard_states_finite_l n_method k dt =
+    billiard_states_l n_method k dt
+    >> Some
+    |> seq::take_while_ (\ (multi_particle_state_l mpst) (_ : i32) =>
+        value_of (mpst |> listm'::item 0i32)::time <= 10
+    )
+
+:= momentum (particle_state st) : dvec 1 1 -1 0 = vec_times st::mass st::velocity
+
+:= system_p_l (multi_particle_state_l sts) =
+    sts |> listm::map momentum |> vec_summed
+
+:= ke_chart ec_x ec_y rk4_x rk4_y =
+    "system kinetic energy versus time",
+    "time (s)",
+    "system kinetic energy (j)",
+    ;[
+        "euler-cromer", ec_x, ec_y
+        "runge-kutta 4", rk4_x, rk4_y
+    ]
+
+:= ke_point_l (mpst : list particle_state) =
+    value_of (mpst |> listm'::item 0i32)::time, system_ke_l (multi_particle_state_l mpst)
+
+:= ke_curve_l n_method =
+    billiard_states_finite_l n_method 30 0.03
+    |> listm::map \ (multi_particle_state_l mpst) => ke_point_l mpst
+    |> listm'::unzip
+    |> curve_arrays
+
+///> zig
+:# system_kinetic_energy_versus_time_1_2 =
+    := ec_x, ec_y = ke_curve_l euler_cromer_mps_l
+    := rk4_x, rk4_y = ke_curve_l runge_kutta_4
+    ke_chart ec_x ec_y rk4_x rk4_y |> show_chart
+
+:= linear_spring k re (particle_state st1) (particle_state st2) : force_v =
+    := r1 = vec_of st1::pos_vec
+    := r2 = vec_of st2::pos_vec
+    := r21 = r2 ^-^ r1
+    := r21mag = magnitude r21
+    of_vec (-k * (r21mag - re) *^ r21 ^/ r21mag)
+
+:= fixed_linear_spring k re (r1 : vec) =
+    := (particle_state default_particle_state') = default_particle_state ()
+    linear_spring k re (particle_state { default_particle_state' ?| pos_vec = of_vec r1 })
+
+:= string_springs () =
+    listm'::init_series 0 59 1 |> listm::map \ n => InternalForce (n, n + 1, linear_spring 5384 0)
+
+:= forces_string_l () =
+    [
+        ExternalForce (0, fixed_linear_spring 5384 0 (zero_vec ()))
+        ExternalForce (63, fixed_linear_spring 5384 0 (0.65 *^ i_hat ()))
+    ]
+    ++ string_springs ()
+
+:= string_update_l dt =
+    update_mps_l (runge_kutta_4 dt) (forces_string_l ())
+
+:= string_ball (x : f64) (y : f64) : particle_state =
+    := (particle_state st) = default_particle_state ()
+    particle_state { st ?|
+        mass = kilograms (0.0008293 * 0.65 / 64)
+        pos_vec = of_vec (x *^ i_hat () ^+^ y *^ j_hat ())
+        velocity = of_vec (zero_vec ())
+    }
+
+:= overtone_y (n : i32) (x : f64) : f64 = 0.005 * sin (conv n * pi * x / 0.65)
+
+:= string_initial_overtone_l n =
+    listm'::init_series 0.01 0.64 0.01
+    |> listm::map \ x => string_ball x (overtone_y n x)
+    |> multi_particle_state_l
+
+:= pluck_y (x : f64) : f64 =
+    := n = ? x <= 0.51 ?> 0 |: 0.65
+    0.005 / (0.51 - n) * (x - n)
+
+:= string_initial_pluck_l () =
+    listm'::init_series 0.01 0.64 0.01
+    |> listm::map \ x => string_ball x (pluck_y x)
+    |> multi_particle_state_l
+
+:= string_positions_l sts =
+    [ zero_vec () ] ++ (sts |> listm::map (\ (particle_state st) => vec_of st::pos_vec)) ++ [ 0.65 *^ i_hat () ]
+
+:= string_frame_l initial_state (_ : f64) =
+    := (multi_particle_state_l sts) = seq::iterate' (string_update_l 0.000025) initial_state |> \ f => f 0f64
+    string_positions_l sts |> listm::map (\ r => r::x, r::y) |> listm'::unzip |> curve_arrays
+
+:= string_frames_l () =
+    := ~frames = listm'::init_series 0 9 1f64
+    := initial_state = string_initial_overtone_l 3i32
+    frames |> listm::map (string_frame_l initial_state) |> listm'::box |> listm'::to_array'
+
+///> zig
+:# wave_1 =
+    := n = 0i32
+    := x, y = array (string_frames_l ()) |> am'::index n
+    ("wave", "position (m)", "displacement (m)", ;[ sm'::format n, x, y ]) |> show_chart
+
+:! multi_particle_state_s = stream::stream particle_state
+
+:! d_multi_particle_state_s = stream::stream d_particle_state
+
+:= internal_force_on_s n s n0 n1 f_two_body =
+    ? n = n0
+    ?> s |> stream::try_item n1 |> optionm::map f_two_body
+    |? n = n1
+    ?> s |> stream::try_item n0 |> optionm::map f_two_body
+    |: None
+    |> optionm'::default_value zero_force
+
+:= force_on_s n s force =
+    ?= force ?|
+    | ExternalForce (n0, f_one_body) =>
+        ? n = n0
+        ?> f_one_body
+        |: zero_force
+    | InternalForce (n0, n1, f_two_body) => internal_force_on_s n s n0 n1 f_two_body
+
+:= forces_on_s n (multi_particle_state_s sts) fs =
+    fs
+    |> listm::map (force_on_s n sts)
+
+:= newton_second_mps_s fs ((multi_particle_state_s sts) &= mpst) =
+    := deriv (n, st) =
+        newton_second_ps (forces_on_s n mpst fs) st
+    sts |> stream::indexed |> stream::map deriv |> d_multi_particle_state_s
+
+:= update_mps_s (method : numerical_method multi_particle_state_s d_multi_particle_state_s) =
+    newton_second_mps_s >> method
+
+:= stream_shifted dt (dsts : stream::stream d_particle_state) (sts : stream::stream particle_state) =
+    (dsts, sts)
+    ||> stream::zip_with (shift dt)
+    |> stream::memoize
+    |> \ x => x ()
+    |> multi_particle_state_s
+
+:+ shift multi_particle_state_s = \ dt dsts (multi_particle_state_s sts) =>
+    := (d_multi_particle_state_s dsts) =
+        ~>
+            ?= dsts ?|
+            | d_multi_particle_state_s _ => dsts
+    stream_shifted dt dsts sts
+
+:+ (+++) d_multi_particle_state_s =
+    \ (d_multi_particle_state_s dsts1) (d_multi_particle_state_s dsts2) =>
+        (dsts1, dsts2)
+        ||> stream::zip_with (+++)
+        |> d_multi_particle_state_s
+
+:+ scale d_multi_particle_state_s = \ w (d_multi_particle_state_s dsts) =>
+    dsts
+    |> stream::map (scale w)
+    |> d_multi_particle_state_s
+
+:== mps_method_s = numerical_method multi_particle_state_s d_multi_particle_state_s
+
+:= euler_cromer_mps_s dt : mps_method_s =
+    \ deriv ((multi_particle_state_s sts0) &= mpst0) =>
+        := (multi_particle_state_s sts1) = euler dt deriv mpst0
+        (sts0, sts1) ||> stream::zip |> stream::map (cromer_position dt) |> multi_particle_state_s
+
+:= memoized_into next (multi_particle_state_s y) =
+    y |> stream::memoize |> (\ thunk => thunk ()) |> multi_particle_state_s |> next
+
+:= states_mps_s (method : numerical_method multi_particle_state_s d_multi_particle_state_s) =
+    newton_second_mps_s >> method >> memoized_into >> seq::iterate'
+
+:= system_ke_s (multi_particle_state_s sts) =
+    sts
+    |> stream::map kinetic_energy
+    |> stream::sum
+
+:= billiard_forces_s k =
+    [ InternalForce (0i32, 1, billiard_force k (2 * ball_radius ())) ]
+
+:= billiard_initial_s () = billiard_balls () |> stream::from_list |> multi_particle_state_s
+
+:= billiard_states_s ~n_method k dt =
+    states_mps_s (n_method dt) (billiard_forces_s k) (billiard_initial_s ())
+
+:= early_billiards_s (multi_particle_state_s mpst) (_ : i32) : bool =
+    ?= mpst |> stream::try_item 0i32 ?|
+    | Some st => value_of st::time <= 10
+    | None => !-
+
+:= billiard_states_finite_s n_method k dt =
+    billiard_states_s n_method k dt >> Some |> seq::take_while_ early_billiards_s
+
+:= system_p_s (multi_particle_state_s sts) =
+    sts
+    |> stream::map momentum
+    |> stream::fold vec_plus (of_vec (zero_vec ()))
+
+:= ke_point_s (mpst : stream::stream particle_state) =
+    mpst |> stream::try_item 0i32 |> optionm::map \ st => value_of st::time, system_ke_s (multi_particle_state_s mpst)
+
+:= ke_curve_s n_method =
+    billiard_states_finite_s n_method 30 0.03
+    |> listm::map \ (multi_particle_state_s mpst) => ke_point_s mpst
+    |> listm'::choose id
+    |> listm'::unzip
+    |> curve_arrays
+
+///> zig
+:# system_kinetic_energy_versus_time_2_2 =
+    := ec_x, ec_y = ke_curve_s euler_cromer_mps_s
+    := rk4_x, rk4_y = ke_curve_s runge_kutta_4
+    ke_chart ec_x ec_y rk4_x rk4_y |> show_chart
+
+:= forces_string_s () =
+    [
+        ExternalForce (0i32, fixed_linear_spring 5384 0 (zero_vec ()))
+        ExternalForce (63, fixed_linear_spring 5384 0 (0.65 *^ i_hat ()))
+    ]
+    ++ string_springs ()
+
+:= string_update_s dt =
+    update_mps_s (~~ runge_kutta_4 dt) (~~ forces_string_s ())
+
+:= string_initial_overtone_s n =
+    listm'::init_series 0.01 0.64 0.01
+    |> listm::map \ x => string_ball x (overtone_y n x)
+    |> stream::from_list
+    |> multi_particle_state_s
+
+:= string_points_s sts =
+    [ zero_vec () ]
+    ++ (sts |> stream::map (\ (particle_state st) => vec_of st::pos_vec) |> stream::to_list)
+    ++ [ 0.65 *^ i_hat () ]
+    |> listm::map \ r => r::x, r::y
+
+:= stream_arrays (xs, ys) =
+    (xs |> stream::to_list |> listm'::box |> listm'::to_array'),
+    (ys |> stream::to_list |> listm'::box |> listm'::to_array')
+
+:= string_frame_s initial_state n =
+    := (multi_particle_state_s sts) = stream::iterate (string_update_s 0.000025) initial_state |> stream::item n
+    string_points_s sts |> stream::from_list |> stream::unzip |> stream_arrays
+
+:= wave_plot (n : i32) x y = "wave", "position (m)", "displacement (m)", ;[ sm'::format n, x, y ]
+
+:= string_frames_s () =
+    := ~frames = listm'::init_series 0 65 1f64 |> stream::from_list
+    := ~initial_state = string_initial_overtone_s 3i32
+    frames |> stream::map (string_frame_s initial_state)
+
+///> zig
+:# wave_2 =
+    string_frames_s ()
+    |> stream::indexed
+    |> stream::map (\ ((n : i32), (x, y)) => wave_plot n x y)
+    |> stream::to_list
+    |> listm'::box
+    |> listm'::to_array'
+    |> show_frames

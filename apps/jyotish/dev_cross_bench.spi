@@ -1,0 +1,107 @@
+///- --package .
+:# dev_cross_bench static =
+    :< testing
+
+:< sm'_operators
+:< spk_daf
+:< spk_file
+:< global_school
+:< global_slow
+:< moon_span
+:< koota
+:< bench_pair
+:< couple_rows
+:< confirm_bench
+:< cross_bench
+
+:! !! dev_person = { date : civil_date; stratum : stratum }
+
+:= dev_date ((dev_person p) : dev_person) : civil_date = p::date
+
+:= dev_stratum ((dev_person p) : dev_person) : stratum = p::stratum
+
+:= dev_people (line : string) : option (dev_person * dev_person) =
+    couple_of line
+    |> optionm::bind (\ (c : couple) =>
+        ? is_confirmatory c
+        ?> None
+        |:
+            roles_of c
+            |> optionm::map (\ (r : civil_date * civil_date) =>
+                := bride, groom = r
+                := s = stratum_of (year_of_jd (midnight_of bride)) (year_of_jd (midnight_of groom))
+                dev_person { date = bride; stratum = s }, dev_person { date = groom; stratum = s }))
+
+:= dev_in_stratum (pairs : array (dev_person * dev_person)) (s : stratum) : array (dev_person * dev_person) =
+    pairs |> am'::choose (\ (p : dev_person * dev_person) => := b, _ = p in ? stratum_key (dev_stratum b) = stratum_key s ?> Some p |: None)
+
+:= dev_draw (pairs : array (dev_person * dev_person)) (state : park_miller) : (dev_person * dev_person) * park_miller =
+    := n : i32 = am'::length pairs
+    := s1 = next_state state
+    := s2 = next_state s1
+    := s3 = next_state s2
+    := anchor_bride, _ = am'::index (below n s1) pairs
+    := same = dev_in_stratum pairs (dev_stratum anchor_bride)
+    := m : i32 = am'::length same
+    := bride, _ = am'::index (below m s2) same
+    := _, groom = am'::index (below m s3) same
+    (bride, groom), s3
+
+:= slow_mid (t : tau_days) (b : day_charts) (g : day_charts) : f64 =
+    := s = slow_certified t 12i32 b g
+    0.5 * (slow_low s + slow_high s)
+
+:= dev_line (d : daf_bytes) (k : i32) (pair : dev_person * dev_person) : option string =
+    := bride, groom = pair
+    := day_of = dyn (\ (x : civil_date) => day_from_civil d x None)
+    day_of (dev_date bride)
+    |> optionm::bind (\ (b : day_charts) =>
+        day_of (dev_date groom)
+        |> optionm::bind (\ (g : day_charts) =>
+            scores_of b g
+            |> optionm::bind (\ (p : pair_scores) =>
+                tau_of 7.0
+                |> optionm::bind (\ (t7 : tau_days) =>
+                    tau_of 14.0
+                    |> optionm::map (\ (t14 : tau_days) =>
+                        := gl = global_of p
+                        := c = classical_of p
+                        := sm = simplified_of p
+                        := head = "D\t" ++#? k ++# "\t" ++#? stratum_key (dev_stratum bride)
+                        := schools = "\t" ++#? 0.5 * (interval_low c + interval_high c) ++# "\t" ++#? 0.5 * (interval_low sm + interval_high sm) ++# "\t" ++#? 0.5 * (score_low gl + score_high gl)
+                        head ++# schools ++# "\t" ++#? slow_mid t7 b g ++# "\t" ++#? slow_mid t14 b g)))))
+
+:= main () : i32 =
+    := limit : i32 = env::number_or "LIMIT" 100i32
+    := offset : i32 = env::number_or "OFFSET" 0i32
+    ?= park_miller_of 20261127i64 ?|
+    | Some seed =>
+        ?= env::try_get_environment_variable "SPIRAL_DE440S" |> optionm::bind ephemeris_at ?|
+        | Some d =>
+            := rows : array string = sm'::split "\n" (file_system::read_all_text (env::get_environment_variable "PREPARED")) |> array
+            := pairs : array (dev_person * dev_person) = rows |> am'::choose dev_people
+            := ks : array i32 = arraym::init (dyn limit) (\ (i : i32) => offset + i)
+            := start = advance seed (3i32 * offset)
+            := kept, _ =
+                ks
+                |> arraym::fold (\ (acc : list string * park_miller) (k : i32) =>
+                    := out, state = acc
+                    := pair, next = dev_draw pairs state
+                    ?= dev_line d k pair ?|
+                    | Some line => line :: out, next
+                    | None => out, next) ([], start)
+            := lines : list string = listm::rev kept
+            := scored : i32 = listm::length lines
+            file_system::write_all_text (env::get_environment_variable "OUT") (lines |> listm::fold (\ (acc : string) (l : string) => ? acc = "" ?> l |: acc ++# "\n" ++# l) "")
+            console::write_line ("DEVCROSS pairs=" ++#? (am'::length pairs : i32) ++# " drawn=" ++#? limit ++# " scored=" ++#? scored ++# " offset=" ++#? offset)
+            0i32
+        | None =>
+            console::write_line "SPIRAL_DE440S must name a readable de440s.bsp"
+            1i32
+    | None =>
+        console::write_line "the seed is a Park-Miller state"
+        1i32
+
+///> rust
+:# a_confirmatory_row_is_not_a_dev_person =
+    dev_people "Q1\tQ2\t1900-01-01\t1901-01-01\tF\tM\tconf\tnone" |> optionm::map (\ (_ : dev_person * dev_person) => 1i32) |> _assert_eq None

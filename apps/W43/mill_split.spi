@@ -1,0 +1,65 @@
+///- --package .
+:# mill_split static =
+    :< testing
+
+:< sm'_operators
+:< keyed_rng
+:< w43
+:< w43_modes
+
+:| mill_draw =
+    | MillSplit
+
+:+ purpose_code mill_draw =
+    \ p =>
+        ?= p ?|
+        | MillSplit => 7400000u32
+
+:| split =
+    | Exploration
+    | HeldOut
+
+:! !! exploration_code = mode * i32
+
+:= held_out_threshold () : u32 = 1288490189u32
+
+:= split_of (v : i32) : split =
+    := r : u32 = draw (roll_key (seed 20261122u32) (tick 0u32) (entity (conv v)) MillSplit)
+    ? r < held_out_threshold () ?> HeldOut |: Exploration
+
+:= split_of_reading (m : mode) (v : i32) : split = split_of v
+
+:= admit (m : mode) (v : i32) : option exploration_code =
+    ?= split_of_reading m v ?|
+    | Exploration => Some (exploration_code (m, v))
+    | HeldOut => None
+
+:= screened_value ((exploration_code (_, v)) : exploration_code) : i32 = v
+
+:~ ^ held_out_count (v : i32) (last : i32) (acc : i32) : i32 =
+    ? v > last ?> acc |: held_out_count (v + 1i32) last (? split_of v = HeldOut ?> acc + 1i32 |: acc)
+
+:~ ^ mode_leaks (v : i32) (last : i32) (acc : i32) : i32 =
+    ? v > last
+    ?> acc
+    |: mode_leaks (v + 1i32) last (? split_of_reading YearMode v = split_of_reading DayMode v ?> acc |: acc + 1i32)
+
+///> rust
+:# about_thirty_percent_of_the_three_symbol_codes_are_held_out =
+    := n = 79506i32 - 1849i32 + 1i32
+    := share : f64 = conv (held_out_count 1849i32 79506i32 0i32) / conv n
+    (abs (share - 0.3) < 0.006) |> _assert_eq !+
+
+///> rust
+:# both_readings_of_one_code_land_in_the_same_split =
+    mode_leaks 1849i32 79506i32 0i32 |> _assert_eq 0i32
+
+///> rust
+:# a_held_out_code_cannot_be_admitted_for_screening =
+    (admit DayMode 59343i32 |> optionm::map screened_value, split_of 59343i32 = HeldOut)
+    |> (\ (admitted, held) => (? held ?> admitted = None |: admitted = Some 59343i32))
+    |> _assert_eq !+
+
+///> rust
+:# a_bare_code_value_is_not_an_exploration_code fails "(exploration_code : *)" =
+    screened_value 59343i32 |> ignore

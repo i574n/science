@@ -1,0 +1,22 @@
+packageDir = '../../deps/spiral/lib'
+packages = ['|core-', 'spiral-']
+modules = '''
+w43
+w43_check
+w43_residue
+w43_curriculum
+formula_search
+w43_census
+convergents
+phase_sum
+w43_modes
+mill_split
+w43_derive
+pattern_ledger
+kejara
+exchange_round
+co_rearing
+kinship
+precision_ladder
+spiral_stages
+'''

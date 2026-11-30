@@ -1,0 +1,279 @@
+///- --package .
+:# zeta_interval static =
+    :< testing
+
+:< sm'_operators
+:< zeta
+
+:! !! float_interval = { lo : f64; hi : f64 }
+
+:= tiny () : f64 =
+    := e30 = 0.000000000000000000000000000001
+    e30 * e30 * e30 * e30 * e30 * e30 * e30 * e30 * e30 * e30
+
+:= slack (x : f64) : f64 = abs x * 0.0000000000000004440892098500627 + tiny ()
+
+:= down (x : f64) : f64 = x - slack x
+
+:= up (x : f64) : f64 = x + slack x
+
+:= interval_of (lo : f64) (hi : f64) : option float_interval =
+    ? lo <= hi ?> Some (float_interval { lo = lo; hi = hi }) |: None
+
+:= point (x : f64) : float_interval = float_interval { lo = x; hi = x }
+
+:= low_of ((float_interval i) : float_interval) : f64 = i::lo
+
+:= high_of ((float_interval i) : float_interval) : f64 = i::hi
+
+:= contains (i : float_interval) (x : f64) : bool = low_of i <= x && x <= high_of i
+
+:= widen (lo : f64) (hi : f64) : float_interval = float_interval { lo = down lo; hi = up hi }
+
+:= add (a : float_interval) (b : float_interval) : float_interval = widen (low_of a + low_of b) (high_of a + high_of b)
+
+:= sub (a : float_interval) (b : float_interval) : float_interval = widen (low_of a - high_of b) (high_of a - low_of b)
+
+:= smallest (a : f64) (b : f64) : f64 = ? a < b ?> a |: b
+
+:= largest (a : f64) (b : f64) : f64 = ? a > b ?> a |: b
+
+:= mul (a : float_interval) (b : float_interval) : float_interval =
+    := p = low_of a * low_of b
+    := q = low_of a * high_of b
+    := r = high_of a * low_of b
+    := s = high_of a * high_of b
+    widen (smallest (smallest p q) (smallest r s)) (largest (largest p q) (largest r s))
+
+:= sqrt_of (a : float_interval) : option float_interval =
+    ? low_of a >= 0.0 ?> Some (widen (sqrt (low_of a)) (sqrt (high_of a))) |: None
+
+:= two_pi () : f64 = 6.283185307179586
+
+:= holds_multiple (lo : f64) (hi : f64) (offset : f64) : bool =
+    := k = math::floor ((hi - offset) / two_pi ())
+    offset + k * two_pi () >= lo
+
+:= cos_of (a : float_interval) : float_interval =
+    := lo = low_of a
+    := hi = high_of a
+    ? hi - lo >= two_pi ()
+    ?> float_interval { lo = -1.0; hi = 1.0 }
+    |:
+        := c1 = cos lo
+        := c2 = cos hi
+        := top = ? holds_multiple (down lo) (up hi) 0.0 ?> 1.0 |: largest c1 c2 + 0.000000000000001
+        := bottom = ? holds_multiple (down lo) (up hi) 3.141592653589793 ?> -1.0 |: smallest c1 c2 - 0.000000000000001
+        float_interval { lo = largest -1.0 bottom; hi = smallest 1.0 top }
+
+:= log_of (a : float_interval) : option float_interval =
+    := margin = 0.000000000000001
+    ? low_of a > 0.0 ?> Some (widen (log (low_of a) - margin) (log (high_of a) + margin)) |: None
+
+:= pi_interval () : float_interval = float_interval { lo = 3.1415926535897927; hi = 3.1415926535897936 }
+
+:= scale (a : float_interval) (k : f64) : float_interval = mul a (point k)
+
+:= theta_from_log (t : f64) (lg : float_interval) : float_interval =
+    := ti = point t
+    := head = sub (mul (scale ti 0.5) lg) (scale ti 0.5)
+    := eighth = scale (pi_interval ()) 0.125
+    := t3 = t * t * t
+    := t5 = t3 * t * t
+    := tail = 1.0 / (48.0 * t) + 7.0 / (5760.0 * t3) + 31.0 / (80640.0 * t5) + 127.0 / (430080.0 * t5 * t * t)
+    add (sub head eighth) (widen (tail - 0.000000000001) (tail + 0.000000000001))
+
+:= phase_of (t : f64) (th : float_interval) (k : f64) : float_interval =
+    ?= log_of (point k) ?|
+    | Some lk => sub th (scale lk t)
+    | None => float_interval { lo = -1000000000.0; hi = 1000000000.0 }
+
+:= theta_of (t : f64) : option float_interval =
+    ? t >= 100.0
+    ?>
+        := two_pi_i = scale (pi_interval ()) 2.0
+        := ratio_lo = t / high_of two_pi_i
+        := ratio_hi = t / low_of two_pi_i
+        log_of (widen ratio_lo ratio_hi) |> optionm::map (theta_from_log t)
+    |: None
+
+:~ ^ main_sum_interval (t : f64) (th : float_interval) (n : i32) (count : i32) (acc : float_interval) : float_interval =
+    ? n > count
+    ?> acc
+    |:
+        := k : f64 = conv n
+        := phase = phase_of t th k
+        := root = widen (1.0 / sqrt k) (1.0 / sqrt k)
+        main_sum_interval t th (n + 1i32) count (add acc (mul (cos_of phase) root))
+
+:= main_term_count (t : f64) : i32 = conv (sqrt (t / two_pi ()))
+
+:= main_sum_of (t : f64) : option float_interval =
+    theta_of t |> optionm::map (\ (th : float_interval) => main_sum_interval t th 1i32 (main_term_count t) (point 0.0))
+
+:= strictly_positive (a : float_interval) : bool = low_of a > 0.0
+
+:= strictly_negative (a : float_interval) : bool = high_of a < 0.0
+
+:= div (a : float_interval) (b : float_interval) : option float_interval =
+    ? strictly_positive b || strictly_negative b
+    ?>
+        := p = low_of a / low_of b
+        := q = low_of a / high_of b
+        := r = high_of a / low_of b
+        := s = high_of a / high_of b
+        Some (widen (smallest (smallest p q) (smallest r s)) (largest (largest p q) (largest r s)))
+    |: None
+
+:= c0_range () : float_interval = widen 0.38268343236508977 0.92387953251128676
+
+:= near_pole (p : float_interval) : bool =
+    := d1 = abs (0.5 * (low_of p + high_of p) - 0.25)
+    := d2 = abs (0.5 * (low_of p + high_of p) - 0.75)
+    d1 < 0.01 || d2 < 0.01 || high_of p - low_of p > 0.001
+
+:= c0_of (p : float_interval) : float_interval =
+    ? near_pole p
+    ?> c0_range ()
+    |:
+        := two_pi_i = scale (pi_interval ()) 2.0
+        := inner = sub (sub (mul p p) p) (point 0.0625)
+        := top = cos_of (mul two_pi_i inner)
+        := bottom = cos_of (mul two_pi_i p)
+        ?= div top bottom ?|
+        | Some q => q
+        | None => c0_range ()
+
+:= remainder_bound (t : f64) : float_interval =
+    := r = 0.127 / (sqrt (sqrt (t * t * t)))
+    widen (0.0 - r) r
+
+:= z_of (t : f64) : option float_interval =
+    ? t < 200.0
+    ?> None
+    |:
+        := a = sqrt (t / two_pi ())
+        := count : i32 = conv a
+        := frac = a - (conv count : f64)
+        := p = widen (frac - 0.000000000001) (frac + 0.000000000001)
+        := sign = ? count - (count / 2i32) * 2i32 = 1i32 ?> 1.0 |: -1.0
+        := scale_by = sign / sqrt (sqrt (t / two_pi ()))
+        main_sum_of t
+        |> optionm::map (\ (m : float_interval) =>
+            add (add (scale m 2.0) (scale (c0_of p) scale_by)) (remainder_bound t))
+
+///> rust
+:# adding_one_two_and_three_four_holds_four_and_six =
+    := s = add (float_interval { lo = 1.0; hi = 2.0 }) (float_interval { lo = 3.0; hi = 4.0 })
+    (contains s 4.0, contains s 6.0, low_of s < 4.0, high_of s > 6.0) |> _assert_eq (!+, !+, !+, !+)
+
+///> rust
+:# a_tenth_added_ten_times_holds_one_even_though_floats_do_not_sum_to_it_exactly =
+    := tenth = widen 0.1 0.1
+    := nine = [ 1i32; 2i32; 3i32; 4i32; 5i32; 6i32; 7i32; 8i32; 9i32 ]
+    := total = nine |> listm::fold (\ (acc : float_interval) (_ : i32) => add acc tenth) tenth
+    contains total 1.0 |> _assert_eq !+
+
+///> rust
+:# products_with_negatives_take_the_extreme_corners =
+    := m = mul (float_interval { lo = -2.0; hi = 3.0 }) (float_interval { lo = -5.0; hi = 4.0 })
+    (contains m -15.0, contains m 12.0, contains m 10.0) |> _assert_eq (!+, !+, !+)
+
+///> rust
+:# cosine_over_zero_to_pi_reaches_both_one_and_minus_one =
+    := c = cos_of (float_interval { lo = 0.0; hi = 3.141592653589793 })
+    (contains c 1.0, contains c -1.0, strictly_positive c, strictly_negative c) |> _assert_eq (!+, !+, !-, !-)
+
+///> rust
+:# cosine_away_from_extrema_is_tight_and_signed =
+    := c = cos_of (float_interval { lo = 0.1; hi = 0.2 })
+    (strictly_positive c, contains c (cos 0.15), high_of c - low_of c < 0.02) |> _assert_eq (!+, !+, !+)
+
+///> rust
+:# square_roots_of_four_to_nine_hold_two_and_three_and_a_negative_is_refused =
+    := holds_both = \ (i : float_interval) => contains i 2.0 && contains i 3.0
+    := r = sqrt_of (float_interval { lo = 4.0; hi = 9.0 }) |> optionm::map holds_both
+    (r, sqrt_of (float_interval { lo = -1.0; hi = 1.0 }) |> optionm::map low_of) |> _assert_eq (Some !+, None)
+
+///> rust
+:# an_upside_down_interval_is_refused =
+    (interval_of 2.0 1.0 |> optionm::map low_of) |> _assert_eq None
+
+///> rust
+:# a_bare_float_is_not_an_interval fails "(float_interval : *)" =
+    low_of 1.0 |> ignore
+
+///> rust
+:# the_interval_main_sum_at_t_1000_holds_the_float_sum_and_is_narrow =
+    := float_sum = main_sum 1000.0 (theta 1000.0) 1i32 (main_term_count 1000.0) 0.0
+    := judge = \ (s : float_interval) => contains s float_sum, high_of s - low_of s < 0.000000001
+    := checked = main_sum_of 1000.0 |> optionm::map judge
+    (main_term_count 1000.0, checked) |> _assert_eq (12i32, Some (!+, !+))
+
+///> rust
+:# theta_below_one_hundred_is_refused =
+    (theta_of 50.0 |> optionm::map low_of) |> _assert_eq None
+
+:! !! certified_count = { from : f64; until : f64; changes : i32; uncertain : i32 }
+
+:= sign_of (i : float_interval) : i32 = ? strictly_positive i ?> 1i32 |: (? strictly_negative i ?> -1i32 |: 0i32)
+
+:= sign_at (t : f64) : i32 =
+    ?= z_of t ?|
+    | Some i => sign_of i
+    | None => 0i32
+
+:~ ^ certify_steps (t : f64) (stop : f64) (step : f64) (prev : i32) (changes : i32) (uncertain : i32) : i32 * i32 =
+    ? t > stop
+    ?> changes, uncertain
+    |:
+        := s = sign_at t
+        ? s = 0i32
+        ?> certify_steps (t + step) stop step prev changes (uncertain + 1i32)
+        |: certify_steps (t + step) stop step s (? prev <> 0i32 && s <> prev ?> changes + 1i32 |: changes) uncertain
+
+:= certified_changes (from : f64) (until : f64) (step : f64) : option certified_count =
+    ? from >= 200.0 && until > from && step > 0.0
+    ?>
+        := changes, uncertain = certify_steps from (dyn until) step 0i32 0i32 0i32
+        Some (certified_count { from = from; until = until; changes = changes; uncertain = uncertain })
+    |: None
+
+:= count_changes_of ((certified_count c) : certified_count) : i32 = c::changes
+
+:= uncertain_of ((certified_count c) : certified_count) : i32 = c::uncertain
+
+:~ ^ float_changes (t : f64) (stop : f64) (step : f64) (negative : bool) (acc : i32) : i32 =
+    ? t > stop
+    ?> acc
+    |:
+        := now = riemann_siegel_z t < 0.0
+        float_changes (t + step) stop step now (? now <> negative ?> acc + 1i32 |: acc)
+
+:= holds_oracle (t : f64) (z : f64) : bool =
+    ?= z_of t ?|
+    | Some i => contains i z && high_of i - low_of i < 0.01
+    | None => !-
+
+:= pin_holds (pin : f64 * f64) : bool =
+    := t, z = pin
+    holds_oracle t z
+
+///> rust
+:# the_z_interval_holds_the_mpmath_siegelz_values_and_is_narrow =
+    := early = [ (1000.0, 0.9977946375215866); (1000.5, 2.549261135555556) ]
+    := pins = listm::append early [ (5000.0, -0.80425723635294); (10000.0, -0.3413947242312086) ]
+    (pins |> listm::map pin_holds) |> _assert_eq [ !+; !+; !+; !+ ]
+
+///> rust
+:# a_sign_is_certified_only_when_the_interval_excludes_zero =
+    := at_5000 = z_of 5000.0 |> optionm::map strictly_negative
+    := at_1000 = z_of 1000.0 |> optionm::map strictly_positive
+    (at_5000, at_1000, z_of 150.0 |> optionm::map low_of) |> _assert_eq (Some !+, Some !+, None)
+
+///> rust
+:# between_1000_and_1010_every_float_sign_change_is_certified =
+    := float_count = float_changes 1000.05 1010.0 0.05 (riemann_siegel_z 1000.0 < 0.0) 0i32
+    := certified = certified_changes 1000.0 1010.0 0.05
+    (certified |> optionm::map count_changes_of, certified |> optionm::map uncertain_of)
+    |> _assert_eq (Some float_count, Some 0i32)
